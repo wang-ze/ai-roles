@@ -1,0 +1,9 @@
+data,partition,items
+bfi,train,10
+bfi,dev,5
+bfi,test,3
+bfi,never retained,7
+IPIP-50,train,23
+IPIP-50,dev,8
+IPIP-50,test,4
+IPIP-50,never retained,15

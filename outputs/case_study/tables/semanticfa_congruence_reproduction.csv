@@ -1,0 +1,11 @@
+human_solution,semantic_factor,best_matching_human_factor,abs_tucker_phi
+reverse-scored (as in semanticfa),MR5,N,0.8
+reverse-scored (as in semanticfa),MR3,C,0.84
+reverse-scored (as in semanticfa),MR1,A,0.52
+reverse-scored (as in semanticfa),MR4,E,0.64
+reverse-scored (as in semanticfa),MR2,O,0.92
+raw responses (as in this case study),MR5,N,0.82
+raw responses (as in this case study),MR3,O,0.31
+raw responses (as in this case study),MR1,A,0.3
+raw responses (as in this case study),MR4,A,0.42
+raw responses (as in this case study),MR2,O,0.39

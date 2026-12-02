@@ -53,3 +53,26 @@ rsconnect/
 src/*.o
 src/*.so
 src/*.dll
+
+# files
+*.md
+!/README.md
+/references/
+/notebooks/
+
+# Raw data are downloaded by code/supplement_s1_case_study.qmd and are not redistributed
+/data/
+
+# Processed copy of the Open-Source Psychometrics Project responses; rebuilt from /data/ on the first render
+/outputs/case_study/cache/ipip50_complete_1to5.rds
+
+# Quarto and R graphics intermediates
+.quarto/
+/code/*_files/
+Rplots.pdf
+
+# Manuscript drafts, PDFs, and the local PDF build stay out of the code repository
+/manuscript/
+
+# macOS Finder metadata
+.DS_Store

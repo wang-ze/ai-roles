@@ -1,0 +1,1730 @@
+---
+title: "Supplement S1 Case Study: What Is an AI Prior Worth in Human Respondents, Beyond Statistical Shrinkage?"
+subtitle: "Reproducibility document for *Evaluating, Isolating, and Calibrating Artificial Intelligence Roles in Psychological Research: A Practical Diagnostic Framework*"
+author:
+  - name: Ze Wang
+    orcid: 0000-0002-5979-5544
+date: today
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    embed-resources: true
+    code-tools: true
+    code-overflow: scroll
+    df-print: default
+execute:
+  echo: true
+  warning: true
+  message: true
+knitr:
+  opts_chunk:
+    comment: "#>"
+    fig.width: 7
+    fig.height: 3.4
+    dpi: 150
+---
+
+# Overview {.unnumbered}
+
+## Question {.unnumbered}
+
+How many human respondents does an AI-derived correlation prior save when recovering a scale's five-factor structure, beyond what non-AI statistical shrinkage already provides?
+In the framework of the main article and Supplement S1, an AI correlation target (derived from a text-embedding model, a natural language inference [NLI] model, or a fine-tuned item-correlation model) provides collateral information that can be expressed in human respondent equivalents.
+
+## Reproducing this document {.unnumbered}
+
+Render from the repository root with `quarto render code/supplement_s1_case_study.qmd`.
+On the first render, @sec-data downloads the public IPIP-FFM archive (151 MB) from the Open-Source Psychometrics Project, verifies its checksum, and unzips it into `data/case_study/`, which is not tracked by Git.
+Every expensive step (embeddings, NLI scores, SurveyBot3000 predictions, the training-corpus audit, the Monte Carlo simulations, and the Bayesian demonstration) is stored in `outputs/case_study/cache/` together with a fingerprint of the settings and inputs it depends on.
+A cached step is reused while its fingerprint is unchanged, so a render from the archived caches takes a few minutes and needs neither Python nor a GPU.
+Three environment variables control this behavior:
+
+- `CASE_STUDY_RECOMPUTE=1` recomputes every cached step from scratch (roughly 40 to 50 CPU-minutes per worker for each dataset, plus about 3 hours for the Bayesian demonstration, and access to the gated SurveyBot3000 model).
+- `CASE_STUDY_STRICT_CACHE=1` stops with an error, instead of silently recomputing, when an archived cache no longer matches its inputs (for example, after a package update that changes random starting values).
+- `CASE_STUDY_WORKERS` sets the number of parallel workers used when recomputing (default 5); replications are seeded individually, so results do not depend on it.
+
+Set `IPIP_FFM_ZIP=/path/to/IPIP-FFM-data-8Nov2018.zip` to use an archive that was already downloaded.
+
+## Design {.unnumbered}
+
+- **Data.**
+  - `bfi` (pilot): 2,800 Synthetic Aperture Personality Assessment (SAPA) respondents from the R package `psych`, 25 International Personality Item Pool (IPIP) items on a 6-point scale, with A1, C4, C5, E1, E2, O2, and O5 reverse-keyed; complete cases only.
+  - `IPIP-50` (for comparability with `semanticfa`): the Open-Source Psychometrics Project IPIP-FFM release of 8 November 2018, restricted to respondents who answered all 50 items on the 1 to 5 scale, which gives the 874,434 respondents that `semanticfa` reports; 18 items are reverse-keyed.
+  - Responses are analyzed raw (unreversed), so a reverse-keyed item correlates negatively with the forward-keyed items of its domain, and an AI prior has to get that sign right.
+- **Reference.** A random half of respondents; minimum-residual (`minres`) exploratory factor analysis with five factors and `oblimin` rotation on Pearson correlations.
+- **Subsamples.** From the other half, $n$ = 25, 50, 100, 200, 400, and 1,000, with 500 replications each.
+  For `IPIP-50`, the human-only arm is also run at $n$ = 2,000 and 5,000, so that respondent equivalents above 1,000 are not censored.
+- **Estimator.** $\hat{R}(\lambda) = (1 - \lambda) R_n + \lambda T$.
+  For a covariance matrix this is the posterior mean under an inverse-Wishart prior centered on $T$; for a correlation matrix, as here, it is a regularized estimator rather than a posterior mean.
+  The weight $\lambda$ is chosen in two ways: 5-fold cross-validation on the subsample's own respondents (held-out Gaussian log-likelihood on the grid .00, .05, ..., 1.00), and a fixed-$\lambda$ oracle (the grid value that maximizes mean $\phi$ for that arm and $n$).
+- **Factor model on each $\hat{R}$.** `minres` with five factors and oblique target rotation (`GPArotation::targetQ`) to the reference loadings, taking the best of five starts.
+- **Arms.** The archived arm codes are used throughout this document; the last column gives the corresponding condition number in Supplement S1 of the article.
+
+| Arm | Target $T$ | AI input | Human data used to build $T$ | Article condition |
+|---|---|---|---|---|
+| 0 | none ($\lambda = 0$); `nearPD` smoothing when $R_n$ is not positive definite | none | none | 1 |
+| 1a | identity | none | none | 2 |
+| 1b | constant correlation (mean off-diagonal $r$) | none | mean $r$ of the fold | 3 |
+| 1c | identity, analytic $\lambda$ (Schäfer & Strimmer) | none | the $\lambda$ formula | 4 |
+| 2 | raw cosine similarity $S$ | Qwen3-Embedding-8B | none | 5 |
+| 3 | $\alpha + \beta S$, then nearest correlation matrix (Higham, 2002) | embeddings | $\alpha$, $\beta$ fitted on the fold's off-diagonal correlations | 6 |
+| 4 | arm 3 signed by the scoring key: $k_i k_j(\alpha + \beta s_{ij})$ | embeddings and the human scoring key | $\alpha$, $\beta$ fitted on key-aligned $r$ | 7 |
+| 5 | arm 3 signed by NLI: $\operatorname{sign}(\text{NLI}_{ij})(\alpha + \beta s_{ij})$ | embeddings and an NLI cross-encoder | $\alpha$, $\beta$ fitted on NLI-aligned $r$ | 8 |
+| 5b | $\alpha + \beta \, \text{NLI}_{ij}$ (entailment minus contradiction from `sfa_nli_matrix`) | NLI cross-encoder | $\alpha$, $\beta$ | 9 |
+| 5c | SurveyBot3000's predicted correlations (cosine of its fine-tuned embeddings), nearest correlation matrix if needed | SurveyBot3000, contaminated (@sec-surveybot) | none | 10 |
+| 5d | $\alpha + \beta \times$ SurveyBot3000 prediction, then nearest correlation matrix | SurveyBot3000, contaminated | $\alpha$, $\beta$ | 11 |
+| 6a, 6b | Bayesian structural equation modeling (BSEM) small-variance loading priors (demonstration only) | 6b: loadings of the arm 4 target | see @sec-bsem | 12, 13 |
+
+- **Added arms.** Arms 5c and 5d were added on 2026-11-25, after the predictions below were fixed and the other arms had run; they are not part of P1 to P4 and are evaluated separately as post hoc analyses.
+  SurveyBot3000's training corpus contains both item sets and the very samples analyzed here (@sec-surveybot), so these arms are labeled contaminated throughout.
+- **Outcomes.** Mean Tucker congruence $\phi$ over the five factors after target rotation; item-assignment accuracy (primary loading on the same factor as in the reference); root-mean-square error (RMSE) of off-diagonal correlations against the reference half, overall and by pair type.
+- **Respondent equivalents.** The respondent equivalent (RE) of an arm at $n$ is the human-only sample size with the same mean $\phi$, interpolated on $\log n$ along the human-only curve (made monotone by isotonic regression).
+  The AI premium ($\Delta$RE) is RE(arm) minus RE(generic control), where the generic control is whichever of arms 1a, 1b, and 1c has the higher mean $\phi$ at that $n$.
+  Intervals are 95% percentile intervals from 2,000 bootstrap resamples of replications (paired across arms).
+
+## Predictions, stated before results {.unnumbered}
+
+The predictions (P1 to P4) and the operational criteria below were written into the verdict code before the $R = 500$ production runs.
+They were not registered in a public registry.
+Comparisons use cross-validated $\lambda$ unless stated otherwise, and "control" is the generic control defined above.
+
+- **P1.** Raw cosine (arm 2) does no better than generic shrinkage and does worse on reverse-keyed pairs.
+  Criterion: at every $n$, $\phi(2) - \phi(\text{control}) < .005$; and at every $n \le 100$, the RMSE on same-domain reverse-keyed pairs is higher for arm 2 than for the control.
+- **P2.** Arms 3 to 5 beat the generic control at $n \le 100$, and the premium falls toward zero by about $n = 400$.
+  Criterion for each of arms 3, 4, and 5: at every $n \le 100$, the bootstrap intervals for $\phi(\text{arm}) - \phi(\text{control})$ and for the AI premium both lie above 0; and at $n = 400$, $\phi(\text{arm}) - \phi(\text{control}) < .005$.
+- **P3.** Signing recovers most of the reverse-keyed loss.
+  Criterion: at every $n \le 100$ where arm 3's reverse-key RMSE exceeds the control's (the loss), signing by the key (arm 4) and by NLI (arm 5) each remove at least half of that excess.
+- **P4.** Cross-validated $\lambda$ is noisy at $n = 25$ and falls visibly short of the oracle.
+  Criterion: for arms 3, 4, and 5 at $n = 25$, the interquartile range of the cross-validated $\lambda$ is at least .20, and the oracle's mean $\phi$ exceeds the cross-validated mean $\phi$ by at least .01.
+
+A prediction is "supported" when every component of its criterion holds, "not supported" when none holds, and "mixed" otherwise.
+
+# Setup {#sec-setup}
+
+Every cache file stores a fingerprint of its settings and inputs, and a step whose fingerprint differs is rerun (or, with `CASE_STUDY_STRICT_CACHE=1`, reported as an error).
+The basic linear algebra subprograms (BLAS) library is pinned to one thread: multithreaded OpenBLAS on small matrices, combined with forked workers, stalled the shared development machine.
+
+```{r}
+#| label: setup
+# ---- Run controls ----------------------------------------------------------
+RECOMPUTE    <- identical(Sys.getenv("CASE_STUDY_RECOMPUTE"), "1")     # TRUE re-runs every cached step
+STRICT_CACHE <- identical(Sys.getenv("CASE_STUDY_STRICT_CACHE"), "1")  # TRUE stops instead of recomputing a stale cache
+N_REPS       <- 500            # replications per n (main design)
+N_GRID       <- c(25, 50, 100, 200, 400, 1000)
+N_EXTRA_HUM  <- c(2000, 5000)  # IPIP-50 only: extra human-only n so large-n respondent equivalents are not censored
+LAMBDA_GRID  <- seq(0, 1, by = 0.05)
+K_FOLDS      <- 5
+N_WORKERS    <- as.integer(Sys.getenv("CASE_STUDY_WORKERS", "5"))  # parallel workers when recomputing
+N_WORKERS_SB <- N_WORKERS     # workers for the SurveyBot3000 arms (the archived run used 12)
+SEED         <- 20261124
+N_FACTORS    <- 5
+DATASETS     <- c("bfi", "IPIP-50")
+
+# The document can be rendered from the repository root or from code/.
+PROJECT  <- if (file.exists(file.path("code", "supplement_s1_case_study.qmd"))) normalizePath(".") else normalizePath("..")
+DATA_DIR <- file.path(PROJECT, "data", "case_study")
+OUT      <- file.path(PROJECT, "outputs", "case_study")
+TAB_DIR  <- file.path(OUT, "tables")
+FIG_DIR  <- file.path(OUT, "figures")
+CACHE    <- file.path(OUT, "cache")
+for (d in c(DATA_DIR, TAB_DIR, FIG_DIR, CACHE)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
+
+# Multithreaded OpenBLAS on small matrices, combined with forked workers, stalls some machines.
+# Pin BLAS to one thread before any linear algebra or forking.
+Sys.setenv(OPENBLAS_NUM_THREADS = "1", OMP_NUM_THREADS = "1", VECLIB_MAXIMUM_THREADS = "1")
+if (requireNamespace("RhpcBLASctl", quietly = TRUE)) {
+  RhpcBLASctl::blas_set_num_threads(1)
+  RhpcBLASctl::omp_set_num_threads(1)
+}
+
+suppressPackageStartupMessages({
+  library(psych)
+  library(semanticfa)
+  library(GPArotation)
+  library(Matrix)
+  library(corpcor)
+  library(data.table)
+  library(ggplot2)
+  library(patchwork)
+  library(parallel)
+})
+options(width = 140, digits = 4, warn = 1)
+
+cache_key <- function(x) {
+  # Fingerprint of a cache's settings and inputs. Version-2 serialization writes ALTREP vectors (such as
+  # columns read by arrow) in full, so equal values give equal keys however they were made, and dropping
+  # its 14-byte header keeps keys stable across R versions.
+  rlang::hash(serialize(x, NULL, version = 2)[-(1:14)])
+}
+
+cached <- function(path, key, expr) {
+  # Evaluate expr and save it to path with the fingerprint of key, the settings and inputs it depends on.
+  # The saved value is reused while RECOMPUTE is FALSE and the fingerprint is unchanged.
+  key <- cache_key(key)
+  if (!RECOMPUTE && file.exists(path)) {
+    hit <- readRDS(path)
+    if (inherits(hit, "cache_record") && identical(hit$key, key)) return(hit$value)
+    if (STRICT_CACHE)
+      stop(basename(path), ": its settings or inputs differ from those of the archived run. Unset ",
+           "CASE_STUDY_STRICT_CACHE (or set CASE_STUDY_RECOMPUTE=1) to recompute it.", call. = FALSE)
+    message(basename(path), ": its settings or inputs changed since it was cached, so it is recomputed.")
+  }
+  value <- force(expr)
+  saveRDS(structure(list(key = key, value = value), class = "cache_record"), path)
+  value
+}
+
+pkg_versions <- sapply(c("psych", "semanticfa", "GPArotation", "Matrix", "corpcor", "lavaan", "blavaan",
+                         "data.table", "ggplot2", "reticulate", "rstan"),
+                       function(p) if (requireNamespace(p, quietly = TRUE)) as.character(packageVersion(p)) else "not installed")
+print(R.version.string)
+print(pkg_versions)
+cat("BLAS:", extSoftVersion()["BLAS"], "\n")
+cat("RECOMPUTE:", RECOMPUTE, "| STRICT_CACHE:", STRICT_CACHE, "| workers:", N_WORKERS, "\n")
+```
+
+# Data and keying checks {#sec-data}
+
+## Downloading the IPIP-FFM archive
+
+The `IPIP-50` responses are the Open-Source Psychometrics Project release of the IPIP Big-Five Factor Markers dated 8 November 2018 (<https://openpsychometrics.org/_rawdata/>).
+The raw data are not redistributed in this repository.
+The chunk below downloads the archive once, checks its SHA-256 checksum against the copy analyzed for the article, extracts the data file and codebook into `data/case_study/IPIP-FFM-data-8Nov2018/`, and checks the MD5 checksum of the extracted data file.
+
+```{r}
+#| label: download-ipip
+IPIP_URL     <- "https://openpsychometrics.org/_rawdata/IPIP-FFM-data-8Nov2018.zip"
+IPIP_SHA256  <- "d19ca933d974c371a48896c7dce61c005780953c21fe88bb9a95382d8ef22904"  # zip analyzed for the article
+IPIP_CSV_MD5 <- "adbf6aecfb553ec98096ba2f3cca67a2"                                  # its data-final.csv
+ipip_dir     <- file.path(DATA_DIR, "IPIP-FFM-data-8Nov2018")
+ipip_csv     <- file.path(ipip_dir, "data-final.csv")
+ipip_cb      <- file.path(ipip_dir, "codebook.txt")
+
+sha256_file <- function(path) {
+  if (exists("sha256sum", envir = asNamespace("tools"))) return(unname(tools::sha256sum(path)))   # R >= 4.5
+  if (requireNamespace("digest", quietly = TRUE)) return(digest::digest(path, algo = "sha256", file = TRUE))
+  NA_character_
+}
+
+fetch_ipip_ffm <- function() {
+  if (file.exists(ipip_csv) && file.exists(ipip_cb) && identical(unname(tools::md5sum(ipip_csv)), IPIP_CSV_MD5))
+    return(invisible("already extracted"))
+  zip <- Sys.getenv("IPIP_FFM_ZIP", file.path(DATA_DIR, "IPIP-FFM-data-8Nov2018.zip"))
+  if (!file.exists(zip)) {
+    message("Downloading the IPIP-FFM archive (151 MB) from the Open-Source Psychometrics Project.")
+    old <- options(timeout = max(3600, getOption("timeout")))
+    on.exit(options(old), add = TRUE)
+    part <- paste0(zip, ".part")
+    if (utils::download.file(IPIP_URL, part, mode = "wb", quiet = TRUE) != 0) stop("The download failed.", call. = FALSE)
+    file.rename(part, zip)
+  }
+  sha <- sha256_file(zip)
+  if (is.na(sha)) {
+    message("SHA-256 is unavailable in this R version; the extracted data file is checked with MD5 below.")
+  } else if (!identical(sha, IPIP_SHA256)) {
+    stop("The archive at ", zip, " has SHA-256 ", sha, ", not the archived ", IPIP_SHA256,
+         ". Delete it and render again to download a fresh copy.", call. = FALSE)
+  }
+  utils::unzip(zip, files = file.path("IPIP-FFM-data-8Nov2018", c("data-final.csv", "codebook.txt")), exdir = DATA_DIR)
+  if (!identical(unname(tools::md5sum(ipip_csv)), IPIP_CSV_MD5))
+    stop("The extracted data-final.csv does not match the file analyzed for the article.", call. = FALSE)
+  invisible("downloaded and extracted")
+}
+cat("IPIP-FFM data:", fetch_ipip_ffm(), "| data-final.csv MD5:", unname(tools::md5sum(ipip_csv)), "\n")
+```
+
+## Datasets and keying
+
+Both datasets are analyzed as raw responses, so keying is checked first: every reverse-keyed item should correlate negatively, on average, with the forward-keyed items of its own domain.
+For `bfi`, the keys come from `psych::bfi.keys`, because `bfi.dictionary$Keying` keys the five Neuroticism items toward Emotional Stability.
+For `IPIP-50`, the codebook text is checked to be identical to `semanticfa`'s `big5$items`.
+
+```{r}
+#| label: data
+# ---- psych::bfi (pilot) -----------------------------------------------------
+data(bfi, package = "psych")
+bfi_dict  <- psych::bfi.dictionary[1:25, ]
+bfi_codes <- rownames(bfi_dict)
+X_bfi_all <- as.matrix(bfi[, bfi_codes])
+X_bfi     <- X_bfi_all[complete.cases(X_bfi_all), ]
+# Keys from psych::bfi.keys (Neuroticism keyed toward N; bfi.dictionary$Keying keys N toward Emotional Stability).
+bfi_neg <- sub("^-", "", grep("^-", unlist(psych::bfi.keys), value = TRUE))
+bfi_info <- data.frame(
+  code   = bfi_codes,
+  item   = as.character(bfi_dict$Item),
+  domain = substr(bfi_codes, 1, 1),
+  key    = ifelse(bfi_codes %in% bfi_neg, -1L, 1L)
+)
+stopifnot(identical(sort(bfi_info$code[bfi_info$key < 0]), sort(c("A1", "C4", "C5", "E1", "E2", "O2", "O5"))))
+cat(sprintf("bfi: %d respondents, %d complete on the 25 items (%.1f%%); response scale %d-%d\n",
+            nrow(X_bfi_all), nrow(X_bfi), 100 * nrow(X_bfi) / nrow(X_bfi_all), min(X_bfi), max(X_bfi)))
+
+# ---- IPIP-50 (Open Psychometrics IPIP-FFM, 8 Nov 2018 release) --------------
+ipip_cols <- paste0(rep(c("EXT", "EST", "AGR", "CSN", "OPN"), each = 10), 1:10)
+X_ipip <- cached(file.path(CACHE, "ipip50_complete_1to5.rds"), list(unname(tools::md5sum(ipip_csv)), ipip_cols), {
+  d <- fread(ipip_csv, sep = "\t", select = ipip_cols, na.strings = c("NULL", "NA", ""))
+  X <- as.matrix(d)
+  keep <- complete.cases(X) & rowSums(X < 1 | X > 5) == 0   # 0 codes a skipped item
+  storage.mode(X) <- "integer"
+  X[keep, ]
+})
+data(big5, package = "semanticfa")
+cb  <- readLines(ipip_cb)
+cb  <- cb[grepl("^(EXT|EST|AGR|CSN|OPN)[0-9]+\t", cb)]
+stopifnot(identical(sub("\t.*", "", cb), ipip_cols),
+          identical(sub("^[A-Z]+[0-9]+\t", "", cb), big5$items))     # codebook text == semanticfa big5 text
+colnames(X_ipip) <- big5$codes
+ipip_info <- data.frame(code = big5$codes, item = big5$items,
+                        domain = substr(big5$codes, 1, 1), key = as.integer(big5$scoring))
+cat(sprintf("IPIP-50: %d rows after keeping respondents with all 50 items answered on 1-5 (semanticfa reports 874,434)\n",
+            nrow(X_ipip)))
+
+# ---- Keying checks -----------------------------------------------------------
+# Raw (unreversed) responses are analyzed throughout, so reverse-keyed items should correlate
+# negatively with the forward-keyed items of their own domain.
+keying_check <- function(X, info) {
+  R <- cor(X)
+  out <- lapply(seq_len(nrow(info)), function(i) {
+    fwd <- which(info$domain == info$domain[i] & info$key > 0 & seq_len(nrow(info)) != i)
+    data.frame(code = info$code[i], key = info$key[i],
+               mean_r_with_forward_items_same_domain = mean(R[i, fwd]))
+  })
+  out <- do.call(rbind, out)
+  out$sign_ok <- sign(out$mean_r_with_forward_items_same_domain) == out$key
+  out
+}
+kc_bfi  <- keying_check(X_bfi, bfi_info)
+set.seed(SEED)
+kc_ipip <- keying_check(X_ipip[sample.int(nrow(X_ipip), 1e5), ], ipip_info)
+cat("bfi: keying sign consistent for", sum(kc_bfi$sign_ok), "of 25 items\n")
+print(kc_bfi[kc_bfi$key < 0 | !kc_bfi$sign_ok, ], row.names = FALSE)
+cat("IPIP-50: keying sign consistent for", sum(kc_ipip$sign_ok), "of 50 items; reverse-keyed:",
+    paste(ipip_info$code[ipip_info$key < 0], collapse = " "), "\n")
+if (any(!kc_ipip$sign_ok)) print(kc_ipip[!kc_ipip$sign_ok, ], row.names = FALSE)   # nothing to list when every sign is consistent
+
+pair_types <- function(info) {
+  same <- outer(info$domain, info$domain, "==")
+  samekey <- outer(info$key, info$key, "==")
+  pt <- matrix("cross-domain", nrow(info), nrow(info))
+  pt[same & samekey]  <- "same domain, same key"
+  pt[same & !samekey] <- "same domain, reverse key"
+  diag(pt) <- NA
+  pt
+}
+for (nm in c("bfi", "ipip")) {
+  info <- get(paste0(nm, "_info")); pt <- pair_types(info)
+  cat(nm, "pair counts:\n"); print(table(pt[upper.tri(pt)]))
+}
+```
+
+# Reference structure {#sec-reference}
+
+The reference half defines the target loadings for every outcome.
+Factors are matched to domains by the permutation that maximizes each domain's summed absolute loadings, and they are signed so that forward-keyed items load positively.
+The split-half ceiling (the pool half's own solution, rotated to the reference) bounds what any subsample of the pool can reach.
+
+```{r}
+#| label: reference
+# ---- Reference half and pool half --------------------------------------------
+# Reference: minres EFA, 5 factors, oblimin, on Pearson correlations of the raw (unreversed) responses.
+# Pearson rather than polychoric throughout, so that subsamples of n = 25 are estimable with the same
+# estimator and the AI targets live on the same correlation scale.
+all_perms <- function(k) {
+  if (k == 1) return(matrix(1L, 1, 1))
+  sub <- all_perms(k - 1)
+  do.call(rbind, lapply(seq_len(k), function(i) cbind(i, ifelse(sub >= i, sub + 1L, sub))))
+}
+
+# Oblique target rotation (GPArotation::targetQ) has local optima: from the identity start it reached
+# the best of 30 random starts in only about half of pilot replications. Every rotation in this document
+# therefore takes the best criterion value over five starts: the closed-form least-squares Procrustes
+# solution (columns rescaled to unit length), the identity, and three fixed random starts.
+set.seed(SEED + 99)
+ROT_STARTS <- lapply(1:3, function(i) GPArotation::Random.Start(N_FACTORS))
+procrustes_start <- function(L, Target) {
+  M <- solve(crossprod(L), crossprod(L, Target))
+  Tm <- t(solve(M))
+  sweep(Tm, 2, sqrt(colSums(Tm^2)), "/")
+}
+target_rotate <- function(L, Target, maxit = 2000) {
+  starts <- c(list(tryCatch(procrustes_start(L, Target), error = function(e) NULL), diag(ncol(L))), ROT_STARTS)
+  best <- NULL
+  for (Tm in starts) {
+    if (is.null(Tm)) next
+    # Random starts that wander off and hit maxit warn; their criterion is worse, so they are simply not kept.
+    # The convergence flag of the start that is kept is recorded by the caller.
+    tq <- tryCatch(suppressWarnings(GPArotation::targetQ(L, Tmat = Tm, Target = Target, normalize = FALSE, maxit = maxit)),
+                   error = function(e) NULL)
+    if (is.null(tq)) next
+    if (is.null(best) || tq$Table[nrow(tq$Table), 2] < best$Table[nrow(best$Table), 2]) best <- tq
+  }
+  best
+}
+congruence <- function(A, B) colSums(A * B) / sqrt(colSums(A^2) * colSums(B^2))
+
+build_reference <- function(X, info, seed) {
+  set.seed(seed)
+  N <- nrow(X)
+  idx_ref  <- sort(sample.int(N, floor(N / 2)))
+  idx_pool <- setdiff(seq_len(N), idx_ref)
+  R_ref <- cor(X[idx_ref, ])
+  f <- fa(R_ref, nfactors = N_FACTORS, fm = "minres", rotate = "oblimin", n.obs = length(idx_ref))
+  L <- unclass(f$loadings)
+  doms <- unique(info$domain)
+  # Match factors to domains by the permutation maximizing summed |loading| of each domain's items.
+  score <- sapply(seq_len(ncol(L)), function(k) sapply(doms, function(d) sum(abs(L[info$domain == d, k]))))
+  perms <- all_perms(ncol(L))
+  best  <- perms[which.max(apply(perms, 1, function(pm) sum(score[cbind(seq_along(doms), pm)]))), ]
+  L <- L[, best]; Phi <- f$Phi[best, best]
+  sgn <- sapply(seq_along(doms), function(k) sign(sum(info$key[info$domain == doms[k]] * L[info$domain == doms[k], k])))
+  L <- sweep(L, 2, sgn, "*"); Phi <- Phi * outer(sgn, sgn)
+  colnames(L) <- colnames(Phi) <- rownames(Phi) <- doms
+  rownames(L) <- info$code
+  prim <- max.col(abs(L), ties.method = "first")
+  # Split-half ceiling: the pool half's own solution, target-rotated to the reference.
+  f_pool <- fa(cor(X[idx_pool, ]), nfactors = N_FACTORS, fm = "minres", rotate = "none")
+  Lp <- unclass(target_rotate(unclass(f_pool$loadings), L, maxit = 5000)$loadings)
+  phi_pool <- congruence(Lp, L)
+  list(idx_ref = idx_ref, idx_pool = idx_pool, R_ref = R_ref, L_ref = L, Phi_ref = Phi, prim_ref = prim,
+       h2_ref = rowSums(L %*% Phi * L), on_keyed_domain = doms[prim] == info$domain,
+       phi_pool_half = phi_pool, n_ref = length(idx_ref), n_pool = length(idx_pool))
+}
+
+ref_bfi  <- cached(file.path(CACHE, "reference_bfi.rds"),  list(X_bfi,  bfi_info,  SEED,     N_FACTORS, ROT_STARTS),
+                   build_reference(X_bfi,  bfi_info,  SEED))
+ref_ipip <- cached(file.path(CACHE, "reference_ipip.rds"), list(X_ipip, ipip_info, SEED + 1, N_FACTORS, ROT_STARTS),
+                   build_reference(X_ipip, ipip_info, SEED + 1))
+
+for (nm in c("bfi", "ipip")) {
+  ref <- get(paste0("ref_", nm)); info <- get(paste0(nm, "_info"))
+  cat(sprintf("\n%s: reference half n = %d, pool half n = %d\n", toupper(nm), ref$n_ref, ref$n_pool))
+  cat(sprintf("items whose primary reference loading is on their keyed domain: %d of %d\n",
+              sum(ref$on_keyed_domain), nrow(info)))
+  if (any(!ref$on_keyed_domain))
+    print(data.frame(code = info$code, item = info$item, primary = colnames(ref$L_ref)[ref$prim_ref])[!ref$on_keyed_domain, ],
+          row.names = FALSE)
+  cat("factor intercorrelations (reference):\n"); print(round(ref$Phi_ref, 2))
+  cat("split-half ceiling, Tucker phi of the pool half's solution with the reference, by factor:\n")
+  print(round(setNames(ref$phi_pool_half, colnames(ref$L_ref)), 4))
+}
+```
+
+# AI targets {#sec-ai-targets}
+
+Item text comes from `psych::bfi.dictionary$Item` for `bfi` (IPIP stems without the leading "I") and from `semanticfa`'s `big5$items` for `IPIP-50`.
+Embeddings come from Qwen3-Embedding-8B, the model that `semanticfa` used for its bundled `big5` embeddings, run locally through `semanticfa::sfa_embed()` (sentence-transformers, no instruction prompt, bfloat16 on Apple MPS).
+The primary `IPIP-50` similarity matrix uses `semanticfa`'s published embeddings; the local re-embedding of the same text validates the local pipeline that produced the `bfi` embeddings.
+NLI scores come from `sfa_nli_matrix()` with its default cross-encoder, symmetrized as entailment minus contradiction.
+Raw similarity is plain cosine (`semanticfa`'s "atomic" encoding); its default mean-centered Pearson encoding differs from it by at most about .001 on the `IPIP-50` embeddings.
+
+## Embeddings and NLI scores
+
+The Python step runs only when the cache is missing or stale.
+It is isolated in a fresh child R process, because Homebrew R and PyTorch each ship an OpenMP runtime and the second one to load aborts the process; the child sets `KMP_DUPLICATE_LIB_OK=TRUE`, and the check against `semanticfa`'s published embeddings below verifies that the embeddings are unaffected.
+
+```{r}
+#| label: embeddings-nli
+# ---- Embeddings and NLI scores (Python via reticulate, provisioned by semanticfa) ----
+# semanticfa declares its Python requirements with reticulate::py_require(), which builds an
+# isolated uv-managed environment; nothing is added to a project virtual environment.
+EMB_MODEL   <- "Qwen/Qwen3-Embedding-8B"           # the model semanticfa used for its bundled big5 embeddings
+NLI_MODEL   <- "cross-encoder/nli-deberta-v3-base" # sfa_nli_matrix() default
+TORCH_DTYPE <- "bfloat16"
+
+embed_and_nli <- function(bfi_items, ipip_items, emb_model, nli_model, dtype) {
+  library(semanticfa)
+  hf_revision <- function(model) {
+    hub <- file.path(Sys.getenv("HF_HOME", file.path(Sys.getenv("HOME"), ".cache", "huggingface")), "hub")
+    f <- file.path(hub, paste0("models--", gsub("/", "--", model)), "refs", "main")
+    if (file.exists(f)) readLines(f, warn = FALSE)[1] else NA_character_
+  }
+  options(semanticfa.torch_dtype = dtype)
+  t0 <- Sys.time()
+  emb_bfi  <- sfa_embed(bfi_items,  model = emb_model, cache = FALSE)
+  emb_ipip <- sfa_embed(ipip_items, model = emb_model, cache = FALSE)  # local re-embedding of the IPIP-50 text
+  t_emb <- Sys.time() - t0
+  try(semanticfa:::.sfa_release_encoder(), silent = TRUE)              # free the 8B model before loading NLI
+  t0 <- Sys.time()
+  nli_bfi  <- sfa_nli_matrix(bfi_items,  model = nli_model)
+  nli_ipip <- sfa_nli_matrix(ipip_items, model = nli_model)
+  t_nli <- Sys.time() - t0
+  torch <- reticulate::import("torch")
+  pyv <- sapply(c("torch", "transformers", "sentence_transformers"),
+                function(m) reticulate::py_to_r(reticulate::import(m)$`__version__`))
+  cfg <- reticulate::py_config()
+  list(emb_bfi = emb_bfi, emb_ipip_local = emb_ipip, nli_bfi = nli_bfi, nli_ipip = nli_ipip,
+       emb_model = emb_model, emb_revision = hf_revision(emb_model),
+       nli_model = nli_model, nli_revision = hf_revision(nli_model), torch_dtype = dtype,
+       device = if (torch$backends$mps$is_available()) "mps" else "cpu",
+       python = sub(normalizePath("~"), "<USER_HOME>", cfg$python, fixed = TRUE),
+       python_version = as.character(cfg$version), python_packages = pyv,
+       minutes_embedding = as.numeric(t_emb, units = "mins"), minutes_nli = as.numeric(t_nli, units = "mins"),
+       created = format(Sys.time(), usetz = TRUE))
+}
+
+ai_raw <- cached(file.path(CACHE, "ai_raw_embeddings_nli.rds"),
+  list(bfi_info$item, ipip_info$item, EMB_MODEL, NLI_MODEL, TORCH_DTYPE),
+  callr::r(embed_and_nli,
+           args = list(bfi_items = bfi_info$item, ipip_items = ipip_info$item,
+                       emb_model = EMB_MODEL, nli_model = NLI_MODEL, dtype = TORCH_DTYPE),
+           env = c(callr::rcmd_safe_env(), KMP_DUPLICATE_LIB_OK = "TRUE"),
+           show = TRUE))
+str(ai_raw[setdiff(names(ai_raw), c("emb_bfi", "emb_ipip_local", "nli_bfi", "nli_ipip"))])
+```
+
+## SurveyBot3000 and its training-data overlap {#sec-surveybot}
+
+SurveyBot3000 (Hommel & Arslan, 2025) is `all-mpnet-base-v2` fine-tuned in two steps: polarity calibration on the Stanford Natural Language Inference corpus relabeled with signed targets, then regression of empirical inter-item Pearson correlations on item text with a cosine-similarity loss.
+The documented use (the model card, which quotes the article) is to encode the item text; the cosine similarity of two embeddings is the predicted correlation, sign included.
+The model's own configuration says the same (`similarity_fn_name: cosine`), and its tokenizer lowercases, as the training stems were.
+Source: <https://huggingface.co/magnolia-psychometrics/surveybot3000>, revision `be19bebe121334e33af677f225b02d5ff9e26d12` (gated access, CC BY-NC 4.0; the author accepted the access conditions on Hugging Face).
+The model card itself warns: "The training data include widely shared public datasets, such as SAPA (Condon et al.). Evaluations of this model on such data are not out-of-sample."
+The repository also ships its item-pair corpus, so the overlap can be checked directly rather than inferred.
+The audit below is cached, so rendering this document does not require access to the gated repository; recomputing it does (set the `HF_TOKEN` environment variable after accepting the model's access conditions).
+
+```{r}
+#| label: surveybot-embeddings
+# ---- SurveyBot3000 (Hommel & Arslan 2025): predicted signed item correlations -------------------
+# Added 2026-11-25, after the predictions in the header were fixed. Documented method (model card): encode
+# the item text, and the cosine similarity of two item embeddings is the predicted Pearson correlation,
+# sign included. Standard sentence-transformers modules only (MPNet, mean pooling, normalize), safetensors
+# weights, no remote code. Same child-process isolation as the embedding step above.
+SB_MODEL    <- "magnolia-psychometrics/surveybot3000"
+SB_REVISION <- "be19bebe121334e33af677f225b02d5ff9e26d12"
+
+surveybot_embed <- function(bfi_items, ipip_items, model, revision) {
+  reticulate::py_require("sentence-transformers")
+  st <- reticulate::import("sentence_transformers")
+  # Apple MPS: on the CPU backend torch's OpenMP threads segfault next to R's libomp, even in this child.
+  enc <- st$SentenceTransformer(model, revision = revision, device = "mps")
+  e1 <- reticulate::py_to_r(enc$encode(bfi_items, show_progress_bar = FALSE))
+  e2 <- reticulate::py_to_r(enc$encode(ipip_items, show_progress_bar = FALSE))
+  list(emb_bfi = e1, emb_ipip = e2, model = model, revision = revision,
+       sentence_transformers = reticulate::py_to_r(st$`__version__`),
+       torch = reticulate::py_to_r(reticulate::import("torch")$`__version__`), device = "mps",
+       python = sub(normalizePath("~"), "<USER_HOME>", reticulate::py_config()$python, fixed = TRUE),
+       created = format(Sys.time(), usetz = TRUE))
+}
+sb_raw <- cached(file.path(CACHE, "ai_raw_surveybot3000.rds"),
+  list(bfi_info$item, ipip_info$item, SB_MODEL, SB_REVISION),
+  callr::r(surveybot_embed,
+           args = list(bfi_items = bfi_info$item, ipip_items = ipip_info$item, model = SB_MODEL, revision = SB_REVISION),
+           env = c(callr::rcmd_safe_env(), KMP_DUPLICATE_LIB_OK = "TRUE"), show = TRUE))
+stopifnot(is.matrix(sb_raw$emb_bfi), is.matrix(sb_raw$emb_ipip))
+cat(sprintf("SurveyBot3000: %s at revision %s (sentence-transformers %s, torch %s, %s); embeddings %d x %d (bfi), %d x %d (IPIP-50)\n",
+            sb_raw$model, sb_raw$revision, sb_raw$sentence_transformers, sb_raw$torch, sb_raw$device,
+            nrow(sb_raw$emb_bfi), ncol(sb_raw$emb_bfi), nrow(sb_raw$emb_ipip), ncol(sb_raw$emb_ipip)))
+```
+
+```{r}
+#| label: surveybot-audit
+# ---- Leakage audit: does SurveyBot3000's training corpus contain these items or these respondents? ----
+# The repository ships its item-pair corpus (data.training.csv: 204,424 pairs, each with item text, the
+# empirical Pearson r, the pair's case count, a dataset id and the partition; pairs not retained have an
+# empty partition). Items are matched on lowercased text with punctuation and a leading "I" removed.
+SB_CORPUS_FILE <- "data.training.csv"
+
+hf_home <- function() Sys.getenv("HF_HOME", file.path(Sys.getenv("HOME"), ".cache", "huggingface"))
+surveybot_corpus <- function() {
+  # 1. The local Hugging Face cache (where huggingface_hub places a snapshot download of the repository).
+  in_hf_cache <- file.path(hf_home(), "hub", "models--magnolia-psychometrics--surveybot3000", "snapshots",
+                           SB_REVISION, SB_CORPUS_FILE)
+  if (file.exists(in_hf_cache)) return(in_hf_cache)
+  # 2. A copy downloaded by an earlier render.
+  local <- file.path(DATA_DIR, "surveybot3000", SB_REVISION, SB_CORPUS_FILE)
+  if (file.exists(local)) return(local)
+  # 3. Download it. The repository is gated: accept its conditions on Hugging Face and provide a token.
+  token <- Sys.getenv("HF_TOKEN")
+  token_file <- file.path(hf_home(), "token")
+  if (!nzchar(token) && file.exists(token_file)) token <- trimws(readLines(token_file, n = 1, warn = FALSE))
+  if (!nzchar(token))
+    stop("Recomputing the SurveyBot3000 audit needs its gated training corpus. Accept the access conditions at ",
+         "https://huggingface.co/", SB_MODEL, " and set the HF_TOKEN environment variable.", call. = FALSE)
+  dir.create(dirname(local), recursive = TRUE, showWarnings = FALSE)
+  old <- options(timeout = max(3600, getOption("timeout")))
+  on.exit(options(old), add = TRUE)
+  url <- sprintf("https://huggingface.co/%s/resolve/%s/%s", SB_MODEL, SB_REVISION, SB_CORPUS_FILE)
+  if (utils::download.file(url, local, mode = "wb", quiet = TRUE, headers = c(Authorization = paste("Bearer", token))) != 0)
+    stop("Downloading ", SB_CORPUS_FILE, " failed.", call. = FALSE)
+  local
+}
+
+norm_item <- function(x) { x <- tolower(trimws(x)); x <- gsub("[[:punct:]]", "", x); x <- sub("^i ", "", x); gsub("\\s+", " ", x) }
+
+leak_audit <- function(sb_pairs, info, label) {
+  it <- norm_item(info$item)
+  both <- sb_pairs[a %in% it & b %in% it]
+  ds <- both[, .(pairs = .N, max_cases = max(ItemPairCaseCount)), by = .(DatasetId, partition)]
+  item_part <- unique(rbind(sb_pairs[a %in% it & partition != "not retained", .(item = a, partition)],
+                            sb_pairs[b %in% it & partition != "not retained", .(item = b, partition)]))
+  list(datasets = cbind(data = label, ds[order(partition, -pairs)]),
+       items = data.table(data = label, partition = c("train", "dev", "test", "never retained"),
+                          items = c(sapply(c("train", "dev", "test"), function(p) sum(item_part$partition == p)),
+                                    sum(!it %in% item_part$item))),
+       item_partition = setNames(item_part$partition[match(it, item_part$item)], info$code))
+}
+
+sb_audit <- cached(file.path(CACHE, "surveybot3000_corpus_audit.rds"),
+  list(SB_MODEL, SB_REVISION, SB_CORPUS_FILE, bfi_info$item, ipip_info$item), {
+    sb_pairs <- fread(surveybot_corpus(),
+                      select = c("ItemStemTextA", "ItemStemTextB", "Pearson", "ItemPairCaseCount", "DatasetId", "partition"))
+    sb_pairs[, `:=`(a = norm_item(ItemStemTextA), b = norm_item(ItemStemTextB))]
+    sb_pairs[partition == "", partition := "not retained"]
+    list(bfi = leak_audit(sb_pairs, bfi_info, "bfi"), ipip = leak_audit(sb_pairs, ipip_info, "IPIP-50"),
+         corpus_pairs_by_partition = sb_pairs[, .(pairs = .N), by = partition][order(-pairs)])
+  })
+leak_bfi <- sb_audit$bfi; leak_ipip <- sb_audit$ipip
+cat("SurveyBot3000 item-pair corpus by partition:\n"); print(sb_audit$corpus_pairs_by_partition)
+cat("\nItems of each scale by SurveyBot3000 partition (every retained item belongs to exactly one partition):\n")
+print(rbind(leak_bfi$items, leak_ipip$items))
+cat("\nSource datasets of within-scale pairs in the corpus, by partition (max_cases identifies the sample):\n")
+print(rbind(leak_bfi$datasets, leak_ipip$datasets)[partition != "not retained"], row.names = FALSE)
+
+# Memorization signature: prediction accuracy on pairs that were training targets versus pairs never seen.
+sb_cos <- function(E) { E <- E / sqrt(rowSums(E^2)); P <- tcrossprod(E); diag(P) <- 1; (P + t(P)) / 2 }
+pair_status <- function(leak, info) {
+  # train / dev / test: both items in that partition, so the pair was a target there.
+  # "items seen, pair not": both items were in retained pairs but in different partitions.
+  # "one item never seen" / "neither item seen": at least one item never entered a retained pair.
+  p <- leak$item_partition; k <- nrow(info); ut <- upper.tri(diag(k))
+  pa <- outer(p, p, function(x, y) ifelse(!is.na(x) & !is.na(y),
+                                         ifelse(x == y, paste(x, "pair"), "items seen, pair not"),
+                                         ifelse(is.na(x) & is.na(y), "neither item seen", "one item never seen")))
+  pa[ut]
+}
+sb_acc <- rbindlist(lapply(list(list("bfi", ref_bfi, bfi_info, leak_bfi, sb_raw$emb_bfi),
+                                list("IPIP-50", ref_ipip, ipip_info, leak_ipip, sb_raw$emb_ipip)), function(z) {
+  ut <- upper.tri(z[[2]]$R_ref); r <- z[[2]]$R_ref[ut]; pr <- sb_cos(z[[5]])[ut]; st <- pair_status(z[[4]], z[[3]])
+  lv <- c("all pairs", "train pair", "dev pair", "test pair", "items seen, pair not", "one item never seen", "neither item seen")
+  out <- rbind(data.table(data = z[[1]], status = "all pairs", pairs = length(r), cor = cor(pr, r), rmse = sqrt(mean((pr - r)^2))),
+               data.table(status = st, r = r, pr = pr)[, .(data = z[[1]], pairs = .N, cor = cor(pr, r), rmse = sqrt(mean((pr - r)^2))), by = status])
+  out[order(match(status, lv))]
+}), use.names = TRUE)
+cat("\nSurveyBot3000 predicted r against reference-half r, by the pair's status in its training corpus:\n")
+print(sb_acc, digits = 3)
+fwrite(rbind(leak_bfi$items, leak_ipip$items), file.path(TAB_DIR, "surveybot3000_leakage_items.csv"))
+fwrite(rbind(leak_bfi$datasets, leak_ipip$datasets), file.path(TAB_DIR, "surveybot3000_leakage_datasets.csv"))
+fwrite(sb_acc, file.path(TAB_DIR, "surveybot3000_accuracy_by_pair_status.csv"))
+```
+
+**Leakage finding: arms 5c and 5d are contaminated for both datasets.**
+
+- **`bfi`.** The corpus contains a 25-item dataset whose items are exactly the `bfi` items, with about 2,760 to 2,790 cases per pair: this is the `psych` `bfi` sample itself (2,800 respondents).
+  Ten of the 25 items are in SurveyBot3000's training partition, so 45 of the 300 `bfi` pairs (15%) were training targets computed from these respondents; 5 items are in the validation partition, 3 in the test partition, and 7 never entered a retained pair.
+  SAPA, the parent project of `bfi`, contributes the same pairs again.
+- **`IPIP-50`.** The corpus contains a 50-item dataset with up to 1,007,412 cases per pair, which matches the Open-Source Psychometrics Project IPIP-FFM release analyzed here (1,015,341 records).
+  Twenty-three of the 50 items are in the training partition, so 253 of the 1,225 pairs (21%) were training targets computed from these respondents; the same 253 pairs also come from two other `IPIP-50` samples (about 19,700 and 41,700 cases) and from SAPA.
+  Eight items are in the validation partition, 4 in the test partition, and 15 never entered a retained pair.
+- **Memorization signature.** On pairs that were training targets, the predicted $r$ is almost the empirical $r$ (correlation .994 and RMSE .029 for `IPIP-50`; .976 and .046 for `bfi`).
+  On pairs with at least one item the model never trained on, accuracy drops to correlations of .87 to .93 and RMSE of .078 to .104.
+  Those unseen pairs are still Big Five marker items from a domain that dominates the training corpus, so even they are not a clean out-of-sample test.
+- **Consequence.** What arms 5c and 5d price is partly recall of these respondents' correlations, not an AI prior built from wording alone.
+  They are run and reported for completeness, labeled contaminated, and kept out of P1 to P4.
+
+## Similarity, NLI, and empirical correlations by pair type
+
+This step reproduces `semanticfa`'s two published `IPIP-50` figures (cross-domain mean similarity near .57; same-domain reverse-keyed pairs near .58) and defines how each AI target is built.
+In every target, the data-dependent parts (the constant $r$ of arm 1b and the affine maps of arms 3 to 5d) use only the correlations of the respondents the estimator may see: the training folds during cross-validation, and the whole subsample afterwards.
+
+```{r}
+#| label: similarity
+# ---- AI similarity matrices ---------------------------------------------------
+unit_rows <- function(E) E / sqrt(rowSums(E^2))
+cosine    <- function(E) { S <- tcrossprod(unit_rows(E)); diag(S) <- 1; (S + t(S)) / 2 }
+
+S_bfi        <- cosine(ai_raw$emb_bfi)
+S_ipip       <- cosine(big5$embeddings)        # semanticfa's published Qwen3-Embedding-8B embeddings (primary)
+S_ipip_local <- cosine(ai_raw$emb_ipip_local)  # local re-embedding of the same text, to validate the local pipeline
+dimnames(S_bfi) <- list(bfi_info$code, bfi_info$code); dimnames(S_ipip) <- list(ipip_info$code, ipip_info$code)
+
+ut50 <- upper.tri(S_ipip)
+cat(sprintf("Embedding model: %s (revision %s), %s on %s\n", ai_raw$emb_model, ai_raw$emb_revision, ai_raw$torch_dtype, ai_raw$device))
+cat(sprintf("NLI model: %s (revision %s)\n", ai_raw$nli_model, ai_raw$nli_revision))
+cat(sprintf("Python %s; %s\n", ai_raw$python_version, paste(names(ai_raw$python_packages), ai_raw$python_packages, collapse = ", ")))
+cat(sprintf("Local vs published IPIP-50 embeddings: per-item cosine min %.4f, median %.4f; off-diagonal similarities r = %.4f, max |diff| = %.4f\n",
+            min(rowSums(unit_rows(big5$embeddings) * unit_rows(ai_raw$emb_ipip_local))),
+            median(rowSums(unit_rows(big5$embeddings) * unit_rows(ai_raw$emb_ipip_local))),
+            cor(S_ipip[ut50], S_ipip_local[ut50]), max(abs(S_ipip[ut50] - S_ipip_local[ut50]))))
+
+make_ai <- function(S, NLI, info, SB) {
+  ut <- upper.tri(S)
+  key_sign <- outer(info$key, info$key)
+  NLI <- unname(NLI); diag(NLI) <- 1
+  nli_sign <- sign(NLI); nli_sign[nli_sign == 0] <- 1
+  SB <- unname(SB)
+  list(p = nrow(S), ut = ut, S = unname(S), s = S[ut], NLI = NLI, nli = NLI[ut],
+       key_sign = key_sign, key_ut = key_sign[ut], nli_sign = nli_sign, nli_sign_ut = nli_sign[ut],
+       SB = SB, sb = SB[ut], ptype = pair_types(info)[ut])
+}
+ai_bfi  <- make_ai(S_bfi,  ai_raw$nli_bfi,  bfi_info,  sb_cos(sb_raw$emb_bfi))
+ai_ipip <- make_ai(S_ipip, ai_raw$nli_ipip, ipip_info, sb_cos(sb_raw$emb_ipip))
+
+# ---- Diagnostics: similarity, NLI and reference r by pair type --------------------------
+PTYPES <- c("same domain, same key", "same domain, reverse key", "cross-domain")
+pair_diag <- function(ai, ref, label) {
+  r <- ref$R_ref[ai$ut]
+  rbindlist(lapply(PTYPES, function(pt) {
+    w <- ai$ptype == pt
+    data.table(data = label, pair_type = pt, pairs = sum(w),
+               mean_cosine = mean(ai$s[w]), sd_cosine = sd(ai$s[w]),
+               mean_ref_r = mean(r[w]), cor_cosine_r = cor(ai$s[w], r[w]),
+               mean_nli = mean(ai$nli[w]),
+               nli_sign_matches_key = mean(ai$nli_sign_ut[w] == ai$key_ut[w]),
+               nli_sign_matches_ref_r = mean(ai$nli_sign_ut[w] == sign(r[w])),
+               mean_surveybot = mean(ai$sb[w]), cor_surveybot_r = cor(ai$sb[w], r[w]),
+               surveybot_sign_matches_key = mean(sign(ai$sb[w]) == ai$key_ut[w]),
+               surveybot_sign_matches_ref_r = mean(sign(ai$sb[w]) == sign(r[w])))
+  }))
+}
+diag_pairs <- rbind(pair_diag(ai_bfi, ref_bfi, "bfi"), pair_diag(ai_ipip, ref_ipip, "IPIP-50"))
+print(diag_pairs, digits = 3)
+fwrite(diag_pairs, file.path(TAB_DIR, "pair_type_diagnostics.csv"))
+cat(sprintf("\nIPIP-50 check against semanticfa: cross-domain mean cosine %.3f (reported .57); same-domain reverse-key %.3f (reported .58)\n",
+            diag_pairs[data == "IPIP-50" & pair_type == "cross-domain", mean_cosine],
+            diag_pairs[data == "IPIP-50" & pair_type == "same domain, reverse key", mean_cosine]))
+cat(sprintf("Overall correlation of cosine with reference r: bfi %.3f, IPIP-50 %.3f; of |r|: bfi %.3f, IPIP-50 %.3f\n",
+            cor(ai_bfi$s, ref_bfi$R_ref[ai_bfi$ut]), cor(ai_ipip$s, ref_ipip$R_ref[ai_ipip$ut]),
+            cor(ai_bfi$s, abs(ref_bfi$R_ref[ai_bfi$ut])), cor(ai_ipip$s, abs(ref_ipip$R_ref[ai_ipip$ut]))))
+# Share of pairs whose NLI score is negative, by pair type (the binary NLI sign of arm 5)
+print(rbindlist(lapply(list(list("bfi", ai_bfi), list("IPIP-50", ai_ipip)), function(z)
+  data.table(data = z[[1]], pair_type = z[[2]]$ptype, negative = z[[2]]$nli_sign_ut < 0)[
+    , .(share_nli_negative = mean(negative)), by = .(data, pair_type)])), digits = 3)
+```
+
+```{r}
+#| label: targets
+# ---- Target construction (used inside every CV fold and on every full subsample) -------------
+ARMS_LAMBDA <- c("1a", "1b", "2", "3", "4", "5", "5b")   # arms with R-hat = (1 - lambda) R_n + lambda T
+ARM_LABELS <- c(
+  "0"  = "0 Human only",
+  "1a" = "1a Shrink to identity",
+  "1b" = "1b Shrink to constant r",
+  "1c" = "1c Identity, analytic lambda",
+  "2"  = "2 Raw cosine",
+  "3"  = "3 Recentered cosine",
+  "4"  = "4 Recentered, key-signed",
+  "5"  = "5 Recentered, NLI-signed",
+  "5b" = "5b NLI score, recentered",
+  "5c" = "5c SurveyBot3000 r (contaminated)",
+  "5d" = "5d SurveyBot3000, recentered (contaminated)",
+  "6a" = "6a BSEM, zero-centered cross-loadings",
+  "6b" = "6b BSEM, AI-centered loadings")
+
+nearcor <- function(M) {
+  # Higham (2002) nearest correlation matrix, applied only when M is not positive definite.
+  M <- (M + t(M)) / 2; diag(M) <- 1
+  if (min(eigen(M, symmetric = TRUE, only.values = TRUE)$values) > 1e-8) return(list(M = M, projected = FALSE))
+  list(M = as.matrix(Matrix::nearPD(M, corr = TRUE)$mat), projected = TRUE)
+}
+
+fit_affine <- function(y, x) {
+  vx <- var(x); b <- if (vx > 0) cov(x, y) / vx else 0
+  c(alpha = mean(y) - b * mean(x), beta = b)
+}
+
+make_targets <- function(R_fit, ai) {
+  # Every data-dependent piece (constant r, affine maps) uses only R_fit, the matrix of the
+  # respondents the estimator is allowed to see (a CV training fold, or the whole subsample).
+  p <- ai$p; r <- R_fit[ai$ut]
+  rbar <- min(max(mean(r), -1 / (p - 1) + 0.01), 0.99)
+  T1b <- matrix(rbar, p, p); diag(T1b) <- 1
+  c3  <- fit_affine(r, ai$s);                  T3  <- nearcor(c3[1]  + c3[2]  * ai$S)
+  c4  <- fit_affine(ai$key_ut * r, ai$s);      T4  <- nearcor(ai$key_sign * (c4[1] + c4[2] * ai$S))
+  c5  <- fit_affine(ai$nli_sign_ut * r, ai$s); T5  <- nearcor(ai$nli_sign * (c5[1] + c5[2] * ai$S))
+  c5b <- fit_affine(r, ai$nli);                T5b <- nearcor(c5b[1] + c5b[2] * ai$NLI)
+  list(T = list(`1a` = diag(p), `1b` = T1b, `2` = ai$S, `3` = T3$M, `4` = T4$M, `5` = T5$M, `5b` = T5b$M),
+       coef = c(a3 = c3[[1]], b3 = c3[[2]], a4 = c4[[1]], b4 = c4[[2]], a5 = c5[[1]], b5 = c5[[2]],
+                a5b = c5b[[1]], b5b = c5b[[2]]),
+       projected = c(p3 = T3$projected, p4 = T4$projected, p5 = T5$projected, p5b = T5b$projected))
+}
+
+# SurveyBot3000 arms (added 2026-11-25; its training corpus contains these items and samples).
+# 5c: the model's predicted correlations as they are (no human data), projected if not positive definite.
+# 5d: the same predictions through the affine map r = alpha + beta * prediction fitted on R_fit, as for 5b.
+ARMS_SB <- c("5c", "5d")
+make_targets_sb <- function(R_fit, ai) {
+  r <- R_fit[ai$ut]
+  T5c <- nearcor(ai$SB)
+  c5d <- fit_affine(r, ai$sb); T5d <- nearcor(c5d[1] + c5d[2] * ai$SB)
+  list(T = list(`5c` = T5c$M, `5d` = T5d$M), coef = c(a5d = c5d[[1]], b5d = c5d[[2]]),
+       projected = c(p5c = T5c$projected, p5d = T5d$projected))
+}
+```
+
+```{r}
+#| label: similarity-figure
+#| fig-width: 6.75
+#| fig-height: 2.9
+# ---- Plot style shared by every figure, and the similarity-versus-r diagnostic ------------------
+# Okabe-Ito hues (checked with a color-vision-deficiency validator; the weakest adjacent pair is separated
+# by shape too). One color per arm in every panel: the right panel's "raw", "recentered" and "key-signed"
+# similarities are the targets of arms 2, 3 and 4 and wear those arms' colors.
+FIG_ARMS <- c("0", "1a", "2", "3", "4", "5", "5c")
+ARM_COLORS <- c("0" = "#000000", "1a" = "#8C8C8C", "1b" = "#8C8C8C", "1c" = "#8C8C8C", "2" = "#E69F00",
+                "3" = "#56B4E9", "4" = "#0072B2", "5" = "#D55E00", "5b" = "#CC79A7",
+                "5c" = "#009E73", "5d" = "#009E73")
+ARM_SHAPES <- c("0" = 16, "1a" = 15, "2" = 17, "3" = 1, "4" = 18, "5" = 4, "5c" = 8)
+fig_theme <- theme_minimal(base_size = 8) +
+  theme(panel.grid.minor = element_blank(), panel.grid.major = element_line(linewidth = 0.25, colour = "grey88"),
+        strip.text = element_text(size = 7, face = "bold"), legend.position = "bottom",
+        legend.title = element_text(size = 7), legend.text = element_text(size = 7),
+        plot.title = element_text(size = 8.5, face = "bold"), plot.background = element_rect(fill = "white", colour = NA))
+color_scale <- scale_colour_manual(name = "Arm", values = ARM_COLORS[FIG_ARMS], breaks = FIG_ARMS,
+                                   labels = ARM_LABELS[FIG_ARMS], limits = FIG_ARMS, drop = FALSE)
+shape_scale <- scale_shape_manual(name = "Arm", values = ARM_SHAPES[FIG_ARMS], breaks = FIG_ARMS,
+                                  labels = ARM_LABELS[FIG_ARMS], limits = FIG_ARMS, drop = FALSE)
+
+panel_sim <- function(d, legend = FALSE) {
+  ai <- if (d == "bfi") ai_bfi else ai_ipip
+  ref <- if (d == "bfi") ref_bfi else ref_ipip
+  r <- ref$R_ref[ai$ut]
+  c3 <- fit_affine(r, ai$s); c4 <- fit_affine(ai$key_ut * r, ai$s)
+  x <- rbind(data.table(pair_type = ai$ptype, r = r, sim = ai$s, arm = "2"),
+             data.table(pair_type = ai$ptype, r = r, sim = c3[[1]] + c3[[2]] * ai$s, arm = "3"),
+             data.table(pair_type = ai$ptype, r = r, sim = ai$key_ut * (c4[[1]] + c4[[2]] * ai$s), arm = "4"),
+             data.table(pair_type = ai$ptype, r = r, sim = ai$sb, arm = "5c"))
+  x[, pair_type := factor(pair_type, levels = PTYPES,
+                          labels = c("Same domain,\nsame key", "Same domain,\nreverse key", "Cross-domain"))]
+  x[, arm := factor(arm, levels = FIG_ARMS)]
+  ggplot(x, aes(r, sim, colour = arm, shape = arm)) +
+    geom_hline(yintercept = 0, linewidth = 0.25, colour = "grey60") +
+    geom_vline(xintercept = 0, linewidth = 0.25, colour = "grey60") +
+    geom_abline(slope = 1, intercept = 0, linetype = "22", linewidth = 0.3, colour = "grey40") +
+    geom_point(size = if (d == "bfi") 1.1 else 0.7, alpha = if (d == "bfi") 0.8 else 0.45, stroke = 0.4) +
+    facet_wrap(~pair_type, nrow = 1) +
+    color_scale + shape_scale +
+    coord_cartesian(xlim = c(-0.75, 0.75), ylim = c(-0.8, 1)) +
+    scale_x_continuous(breaks = c(-0.5, 0, 0.5)) +
+    labs(x = "Reference-half correlation r", y = "AI similarity",
+         title = sprintf("%s: similarity vs. r (%d item pairs)", d, length(r))) +
+    fig_theme +
+    (if (legend) NULL else guides(colour = "none", shape = "none"))
+}
+
+for (d in DATASETS) print(panel_sim(d, legend = TRUE) + theme(legend.position = "right"))
+```
+
+**Reading the diagnostics.**
+
+- The `semanticfa` figures reproduce: on the `IPIP-50` embeddings, the cross-domain mean cosine is .568 (reported .57) and same-domain reverse-keyed pairs average .584 (reported .58), against .707 for same-domain same-key pairs.
+  `bfi` shows the same pattern at a slightly lower level (.541, .552, and .656).
+- The offset is the problem that recentering addresses: cross-domain pairs sit near .57 in cosine and near 0 in $r$ (mean $r$ of .018 for `IPIP-50` and .032 for `bfi`).
+- The sign is the problem that recentering cannot address: reverse-keyed pairs have mean $r$ of −.335 (`IPIP-50`) and −.296 (`bfi`) but cosine above the cross-domain level, so in the recentered panel (arm 3) they sit above zero where the human $r$ is negative.
+  Signing by the key (arm 4) moves them onto the identity line.
+- The NLI sign agrees with the key on 94% of `IPIP-50` reverse-keyed pairs and on all 22 `bfi` reverse-keyed pairs, but only on 89% (`IPIP-50`) and 64% (`bfi`) of same-key pairs.
+  Across domains, NLI scores are mostly negative (71% of `IPIP-50` and 78% of `bfi` cross-domain pairs), so the NLI sign agrees with the key product on only 51% and 46% of those pairs and with the sign of the reference $r$ on 58%.
+  NLI therefore supplies most of the keying information without the key, at the cost of noise on pairs that should be positive or near zero.
+- Within pair types, the cosine tracks the magnitude of $r$ only moderately (correlations of .57 to .59 for same-key pairs and .23 to .31 across domains).
+- SurveyBot3000 (arm 5c, contaminated) gets the sign right on every `bfi` same-domain pair and on 94.5% of `IPIP-50` reverse-keyed pairs, and its predictions track $r$ within pair types far more closely than cosine does (correlations of .73, .45, and .88 for same-key, reverse-keyed, and cross-domain `bfi` pairs; .78, .50, and .83 for `IPIP-50`).
+
+# Simulation {#sec-simulation}
+
+One replication draws $n$ respondents from the pool half and then:
+
+1. computes $R_n$ (Pearson; an item with zero variance gets $r = 0$ with every other item, which is counted);
+2. assigns respondents to 5 folds and, for every arm with a $\lambda$, sums the held-out Gaussian log-likelihood over folds at each $\lambda$ on the grid, rebuilding the target from the training folds each time (test rows are standardized with the training means and standard deviations);
+3. rebuilds every target on the full subsample and fits the factor model at every grid $\lambda$, which gives both the cross-validated estimate (the grid point that cross-validation chose) and the material for the oracle;
+4. fits arm 0 ($R_n$, smoothed to the nearest positive-definite correlation matrix when it is not positive definite) and arm 1c (Schäfer-Strimmer analytic $\lambda$ toward the identity, `corpcor::estimate.lambda`).
+
+Every fit is `minres` with five factors; the unrotated loadings are rotated to the reference by oblique target rotation.
+Oblique target rotation has local optima: in a 32-replication check, starting from the identity reached the best of 30 random starts only 53% of the time, so every rotation takes the best of five starts (least-squares Procrustes, identity, and three fixed random starts), which matched the best of 30 in every case checked.
+Replications are seeded individually, so results do not depend on how work is split across workers.
+
+```{r}
+#| label: simulation-engine
+# ---- Simulation engine ----------------------------------------------------------------
+safe_cor <- function(X) {
+  # Pearson correlations; an item with zero variance in the sample gets r = 0 with every other item.
+  s  <- apply(X, 2, sd)
+  zv <- !(s > 0)
+  if (!any(zv)) return(list(R = cor(X), n_zero_var = 0L))
+  R <- diag(ncol(X))
+  if (sum(!zv) > 1) R[!zv, !zv] <- cor(X[, !zv, drop = FALSE])
+  list(R = R, n_zero_var = sum(zv))
+}
+
+gauss_ll <- function(Z, R) {
+  # Held-out Gaussian log-likelihood (up to a constant) of standardized rows Z under N(0, R).
+  ch <- tryCatch(chol(R), error = function(e) NULL)
+  if (is.null(ch)) return(-Inf)
+  W <- backsolve(ch, t(Z), transpose = TRUE)
+  -0.5 * (nrow(Z) * 2 * sum(log(diag(ch))) + sum(W^2))
+}
+
+cv_loglik <- function(Xs, folds, ai, grid, targets_fun = make_targets, arms = ARMS_LAMBDA) {
+  ll <- matrix(0, length(arms), length(grid), dimnames = list(arms, NULL))
+  sd_all <- apply(Xs, 2, sd)
+  zv_folds <- 0L
+  for (f in sort(unique(folds))) {
+    tr <- Xs[folds != f, , drop = FALSE]; te <- Xs[folds == f, , drop = FALSE]
+    s <- apply(tr, 2, sd)
+    s_use <- ifelse(s > 0, s, ifelse(sd_all > 0, sd_all, 1))
+    sc <- safe_cor(tr); zv_folds <- zv_folds + (sc$n_zero_var > 0)
+    Z <- sweep(sweep(te, 2, colMeans(tr)), 2, s_use, "/")
+    tg <- targets_fun(sc$R, ai)$T
+    for (a in arms) for (g in seq_along(grid))
+      ll[a, g] <- ll[a, g] + gauss_ll(Z, (1 - grid[g]) * sc$R + grid[g] * tg[[a]])
+  }
+  attr(ll, "zero_var_folds") <- zv_folds
+  ll
+}
+
+fa_eval <- function(R, ref, ai) {
+  # Minres EFA (unrotated), oblique target rotation to the reference loadings, then congruence.
+  d  <- R[ai$ut] - ref$R_ref[ai$ut]
+  rm <- c(rmse = sqrt(mean(d^2)),
+          rmse_same  = sqrt(mean(d[ai$ptype == "same domain, same key"]^2)),
+          rmse_rev   = sqrt(mean(d[ai$ptype == "same domain, reverse key"]^2)),
+          rmse_cross = sqrt(mean(d[ai$ptype == "cross-domain"]^2)))
+  fail <- c(phi = NA, phi_min = NA, acc = NA, heywood = NA, rot_conv = NA, fail = 1, rm)
+  f <- tryCatch(suppressMessages(suppressWarnings(
+         psych::fac(R, nfactors = N_FACTORS, fm = "minres", rotate = "none", warnings = FALSE))),
+       error = function(e) NULL)
+  if (is.null(f)) return(fail)
+  L <- unclass(f$loadings)
+  if (any(!is.finite(L))) return(fail)
+  tq <- target_rotate(L, ref$L_ref)
+  if (is.null(tq)) return(fail)
+  Lr  <- unclass(tq$loadings)
+  phi <- congruence(Lr, ref$L_ref)
+  c(phi = mean(phi), phi_min = min(phi),
+    acc = mean(max.col(abs(Lr), ties.method = "first") == ref$prim_ref),
+    heywood = as.numeric(max(rowSums(L^2)) >= 0.99), rot_conv = as.numeric(tq$convergence), fail = 0, rm)
+}
+
+one_rep <- function(n, rep, seed, Xpool, ai, ref, with_ai = TRUE) {
+  set.seed(seed)
+  Xs <- Xpool[sample.int(nrow(Xpool), n), , drop = FALSE]
+  storage.mode(Xs) <- "double"
+  sc  <- safe_cor(Xs); R_n <- sc$R
+  smoothed <- min(eigen(R_n, symmetric = TRUE, only.values = TRUE)$values) <= 1e-8
+  R0 <- if (smoothed) as.matrix(Matrix::nearPD(R_n, corr = TRUE)$mat) else R_n
+  rows <- list(c(li = 0, lambda = 0, fa_eval(R0, ref, ai)))
+  arm  <- "0"
+  meta <- data.table(n = n, rep = rep, smoothed = smoothed, n_zero_var = sc$n_zero_var)
+  if (with_ai) {
+    folds <- sample(rep_len(seq_len(K_FOLDS), n))
+    ll <- cv_loglik(Xs, folds, ai, LAMBDA_GRID)
+    li_cv <- apply(ll, 1, which.max) - 1L          # grid index, 0 = lambda 0
+    tg <- make_targets(R_n, ai)
+    for (a in ARMS_LAMBDA) for (li in seq_along(LAMBDA_GRID)[-1]) {
+      g <- LAMBDA_GRID[li]
+      rows[[length(rows) + 1]] <- c(li = li - 1, lambda = g, fa_eval((1 - g) * R_n + g * tg$T[[a]], ref, ai))
+      arm <- c(arm, a)
+    }
+    ok <- apply(Xs, 2, sd) > 0
+    lam_ss <- tryCatch(corpcor::estimate.lambda(Xs[, ok, drop = FALSE], verbose = FALSE), error = function(e) NA_real_)
+    if (is.finite(lam_ss))
+      rows[[length(rows) + 1]] <- c(li = NA, lambda = lam_ss, fa_eval((1 - lam_ss) * R_n + lam_ss * diag(ai$p), ref, ai))
+    else rows[[length(rows) + 1]] <- c(li = NA, lambda = NA, phi = NA, fail = 1)
+    arm <- c(arm, "1c")
+    meta <- cbind(meta, as.data.table(as.list(setNames(li_cv, paste0("li_cv_", names(li_cv))))),
+                  as.data.table(as.list(tg$coef)), as.data.table(as.list(tg$projected)),
+                  zero_var_folds = attr(ll, "zero_var_folds"))
+  }
+  res <- rbindlist(lapply(rows, function(x) as.data.table(as.list(x))), fill = TRUE)
+  res[, `:=`(n = n, rep = rep, arm = arm)]
+  list(res = res, meta = meta)
+}
+
+rep_seed <- function(seed_base, n, rep) seed_base + 10000L * match(n, sort(unique(c(N_GRID, N_EXTRA_HUM)))) + rep
+
+run_sim <- function(X, ref, ai, n_grid, n_reps, seed_base, with_ai = TRUE) {
+  tasks <- CJ(n = n_grid, rep = seq_len(n_reps))
+  tasks[, seed := rep_seed(seed_base, n, rep)]
+  Xpool <- X[ref$idx_pool, , drop = FALSE]
+  t0 <- Sys.time()
+  out <- mclapply(seq_len(nrow(tasks)), function(i)
+           tryCatch(one_rep(tasks$n[i], tasks$rep[i], tasks$seed[i], Xpool, ai, ref, with_ai),
+                    error = function(e) structure(conditionMessage(e), class = "rep_error")),
+         mc.cores = N_WORKERS, mc.preschedule = TRUE)
+  bad <- vapply(out, function(o) inherits(o, "rep_error") || inherits(o, "try-error") || is.null(o), logical(1))
+  if (any(bad)) warning(sum(bad), " replications errored; first message: ", as.character(out[[which(bad)[1]]]))
+  list(res  = rbindlist(lapply(out[!bad], `[[`, "res"), fill = TRUE),
+       meta = rbindlist(lapply(out[!bad], `[[`, "meta"), fill = TRUE),
+       n_errors = sum(bad), minutes = as.numeric(Sys.time() - t0, units = "mins"))
+}
+
+# ---- Added arms (SurveyBot3000), run later on the same subsamples ------------------------------------
+# one_rep_sb() makes the same random draws as one_rep() in the same order (subsample, then folds; nothing
+# in between consumes random numbers), so every replication sees exactly the respondents and folds of the
+# main run. Two checks are stored per replication: arm 0's phi and arm 1a's cross-validated lambda,
+# which the summary compares with the cached main run.
+one_rep_sb <- function(n, rep, seed, Xpool, ai, ref) {
+  set.seed(seed)
+  Xs <- Xpool[sample.int(nrow(Xpool), n), , drop = FALSE]
+  storage.mode(Xs) <- "double"
+  folds <- sample(rep_len(seq_len(K_FOLDS), n))
+  sc <- safe_cor(Xs); R_n <- sc$R
+  smoothed <- min(eigen(R_n, symmetric = TRUE, only.values = TRUE)$values) <= 1e-8
+  R0 <- if (smoothed) as.matrix(Matrix::nearPD(R_n, corr = TRUE)$mat) else R_n
+  check_phi0 <- fa_eval(R0, ref, ai)[["phi"]]
+  ll1a <- cv_loglik(Xs, folds, ai, LAMBDA_GRID, function(R, ai) list(T = list(`1a` = diag(ai$p))), "1a")
+  ll <- cv_loglik(Xs, folds, ai, LAMBDA_GRID, make_targets_sb, ARMS_SB)
+  li_cv <- apply(ll, 1, which.max) - 1L
+  tg <- make_targets_sb(R_n, ai)
+  rows <- list(); arm <- character(0)
+  for (a in ARMS_SB) for (li in seq_along(LAMBDA_GRID)[-1]) {
+    g <- LAMBDA_GRID[li]
+    rows[[length(rows) + 1]] <- c(li = li - 1, lambda = g, fa_eval((1 - g) * R_n + g * tg$T[[a]], ref, ai))
+    arm <- c(arm, a)
+  }
+  res <- rbindlist(lapply(rows, function(x) as.data.table(as.list(x))), fill = TRUE)
+  res[, `:=`(n = n, rep = rep, arm = arm)]
+  meta <- cbind(data.table(n = n, rep = rep, check_phi0 = check_phi0, check_li_cv_1a = which.max(ll1a[1, ]) - 1L),
+                as.data.table(as.list(setNames(li_cv, paste0("li_cv_", names(li_cv))))),
+                as.data.table(as.list(tg$coef)), as.data.table(as.list(tg$projected)))
+  list(res = res, meta = meta)
+}
+
+run_sim_sb <- function(X, ref, ai, n_grid, n_reps, seed_base, workers = N_WORKERS_SB) {
+  tasks <- CJ(n = n_grid, rep = seq_len(n_reps))
+  tasks[, seed := rep_seed(seed_base, n, rep)]
+  Xpool <- X[ref$idx_pool, , drop = FALSE]
+  t0 <- Sys.time()
+  out <- mclapply(seq_len(nrow(tasks)), function(i)
+           tryCatch(one_rep_sb(tasks$n[i], tasks$rep[i], tasks$seed[i], Xpool, ai, ref),
+                    error = function(e) structure(conditionMessage(e), class = "rep_error")),
+         mc.cores = workers, mc.preschedule = TRUE)
+  bad <- vapply(out, function(o) inherits(o, "rep_error") || inherits(o, "try-error") || is.null(o), logical(1))
+  if (any(bad)) warning(sum(bad), " replications errored; first message: ", as.character(out[[which(bad)[1]]]))
+  list(res  = rbindlist(lapply(out[!bad], `[[`, "res"), fill = TRUE),
+       meta = rbindlist(lapply(out[!bad], `[[`, "meta"), fill = TRUE),
+       n_errors = sum(bad), minutes = as.numeric(Sys.time() - t0, units = "mins"))
+}
+```
+
+## The targets alone
+
+This is each target's best case, before any human subsample is involved: $\lambda = 1$, with affine maps fitted on the reference half.
+Arms 1a and 1b at $\lambda = 1$ carry no item structure, so their $\phi$ is at chance level.
+The second table reruns `semanticfa`'s own default pipeline on its bundled embeddings and compares the semantic factors with the reference loadings in two ways.
+
+```{r}
+#| label: targets-alone
+# ---- The AI targets alone (lambda = 1), calibrated on the reference half -------------------
+# This is the best case for each target: the affine maps use the reference correlations themselves.
+target_check <- function(ai, ref, label) {
+  tg <- make_targets(ref$R_ref, ai); tgs <- make_targets_sb(ref$R_ref, ai)
+  T_all <- c(tg$T, tgs$T); coefs <- c(tg$coef, tgs$coef)
+  rbindlist(lapply(names(T_all), function(a) {
+    ev <- fa_eval(T_all[[a]], ref, ai)
+    data.table(data = label, arm = a, target = ARM_LABELS[[a]],
+               phi = ev[["phi"]], phi_min = ev[["phi_min"]], acc = ev[["acc"]], heywood = ev[["heywood"]],
+               rmse = ev[["rmse"]], rmse_same = ev[["rmse_same"]], rmse_rev = ev[["rmse_rev"]], rmse_cross = ev[["rmse_cross"]],
+               alpha = unname(coefs[paste0("a", a)]), beta = unname(coefs[paste0("b", a)]))
+  }))
+}
+tcheck <- rbind(target_check(ai_bfi, ref_bfi, "bfi"), target_check(ai_ipip, ref_ipip, "IPIP-50"))
+print(tcheck, digits = 3)
+fwrite(tcheck, file.path(TAB_DIR, "target_only_diagnostics.csv"))
+
+# ---- Reproduction check: semanticfa's own pipeline on IPIP-50 ---------------------------------
+# Yanitski & Westbury report Tucker congruence from .92 (Openness) to .52 (Agreeableness) between each
+# semantic factor and its best-matching human factor, absolute values, with the human solution
+# (minres, oblimin, 5 factors, Pearson, 874,434 respondents) fitted to REVERSE-SCORED responses.
+# Rerun semanticfa's default pipeline on the bundled embeddings and compare it with the reference-half
+# loadings both as fitted (raw responses) and with reverse-keyed rows sign-flipped (= reverse scoring).
+sfa_fit <- suppressWarnings(sfa(data.frame(code = big5$codes, item = big5$items, factor = big5$factors, scoring = big5$scoring),
+                                embeddings = big5$embeddings, nfactors = N_FACTORS))
+L_sfa <- unclass(as_psych(sfa_fit)$loadings)
+match_tab <- function(L_human, label) {
+  cg <- abs(factor.congruence(L_sfa, L_human))
+  best <- apply(cg, 1, which.max)
+  data.table(human_solution = label, semantic_factor = rownames(cg),
+             best_matching_human_factor = colnames(cg)[best], abs_tucker_phi = cg[cbind(seq_len(nrow(cg)), best)])
+}
+sfa_repro <- rbind(match_tab(ref_ipip$L_ref * ipip_info$key, "reverse-scored (as in semanticfa)"),
+                   match_tab(ref_ipip$L_ref, "raw responses (as in this case study)"))
+print(sfa_repro[order(human_solution, -abs_tucker_phi)], digits = 3)
+fwrite(sfa_repro, file.path(TAB_DIR, "semanticfa_congruence_reproduction.csv"))
+```
+
+**Reading the tables.**
+
+- No AI target recovers the structure on its own: mean $\phi$ is .46 to .61 for raw cosine, .57 to .63 recentered, .75 to .79 key-signed, .64 to .78 NLI-signed, and .77 to .80 for the NLI score, against .99 for a second human half.
+- Recentering shrinks the RMSE of the target from .54 to .59 (raw cosine) to .17 to .19, the same order as the identity target (.19 to .21); its remaining error is concentrated on reverse-keyed pairs (.37 to .38), and signing by key or by NLI lowers it to .22 to .30.
+- `semanticfa`'s published congruence of .92 (Openness) to .52 (Agreeableness) reproduces exactly (O .92, C .84, N .80, E .64, A .52), but only against human loadings from reverse-scored responses, which is how Yanitski and Westbury computed it.
+  Against the raw-response solution used here, the same semantic factors match at .30 to .82, and their best matches cover only three of the five human factors (N, A, and O).
+  The published figure therefore already uses the scoring key on the human side.
+- SurveyBot3000's predictions alone (arm 5c, contaminated) reach $\phi$ of .954 (`bfi`) and .953 (`IPIP-50`) with RMSE of .078 and .082, about half the error of the best uncontaminated target.
+  Their affine map is close to the identity ($\alpha$ near 0 and $\beta$ of .92 to 1.07 across subsamples), so the predictions are already on the correlation scale, and recentering (arm 5d) changes little.
+  @sec-surveybot shows how much of this accuracy is recall of the same respondents' correlations.
+
+## Running the simulations
+
+Cached results load in seconds.
+With `CASE_STUDY_RECOMPUTE=1`, the full design needs roughly 40 CPU-minutes per worker for `bfi` and 50 for `IPIP-50` on 5 workers.
+The archived wall times printed below (8.4 and 4.1 hours) are inflated, because the shared development machine was heavily loaded and repeatedly asleep during the run; replications are individually seeded, so this does not affect the results.
+The SurveyBot3000 arms took 2.7 (`bfi`) and 3.8 (`IPIP-50`) minutes on 12 workers.
+
+```{r}
+#| label: run-simulations
+# ---- Run the simulations (cached) ------------------------------------------------------
+sim_file <- function(name) file.path(CACHE, sprintf("sim_%s_R%d.rds", name, N_REPS))
+# A simulation is reused only while its data, reference split, AI inputs and design settings are unchanged.
+# ai_fields names the AI inputs the arms use: the main arms use S and NLI, the SurveyBot3000 arms SB.
+sim_key <- function(X, ref, ai, ai_fields, n_grid, seed_base, with_ai = TRUE)
+  list(X = X, ref = ref, ai = ai[c("ptype", "key_sign", ai_fields)], n_grid = n_grid, n_reps = N_REPS,
+       seed_base = seed_base, seed_grid = c(N_GRID, N_EXTRA_HUM), lambda_grid = LAMBDA_GRID, k_folds = K_FOLDS,
+       n_factors = N_FACTORS, rot_starts = ROT_STARTS, with_ai = with_ai)
+sim_bfi  <- cached(sim_file("bfi"),  sim_key(X_bfi,  ref_bfi,  ai_bfi,  c("S", "NLI"), N_GRID, SEED + 100000L),
+                   run_sim(X_bfi,  ref_bfi,  ai_bfi,  N_GRID, N_REPS, SEED + 100000L))
+sim_ipip <- cached(sim_file("ipip"), sim_key(X_ipip, ref_ipip, ai_ipip, c("S", "NLI"), N_GRID, SEED + 200000L),
+                   run_sim(X_ipip, ref_ipip, ai_ipip, N_GRID, N_REPS, SEED + 200000L))
+sim_ipip_hum <- cached(sim_file("ipip_human_extra"),
+                       sim_key(X_ipip, ref_ipip, ai_ipip, character(0), N_EXTRA_HUM, SEED + 300000L, with_ai = FALSE),
+                       run_sim(X_ipip, ref_ipip, ai_ipip, N_EXTRA_HUM, N_REPS, SEED + 300000L, with_ai = FALSE))
+for (nm in c("sim_bfi", "sim_ipip", "sim_ipip_hum")) {
+  s <- get(nm)
+  cat(sprintf("%-13s %6d result rows, %4d replications, %d replication errors, %.1f min wall time\n",
+              nm, nrow(s$res), nrow(s$meta), s$n_errors, s$minutes))
+}
+
+# SurveyBot3000 arms (5c, 5d): same seeds, so the same respondents and folds as every other arm
+sim_bfi_sb  <- cached(sim_file("bfi_surveybot"),  sim_key(X_bfi,  ref_bfi,  ai_bfi,  "SB", N_GRID, SEED + 100000L),
+                      run_sim_sb(X_bfi,  ref_bfi,  ai_bfi,  N_GRID, N_REPS, SEED + 100000L))
+sim_ipip_sb <- cached(sim_file("ipip_surveybot"), sim_key(X_ipip, ref_ipip, ai_ipip, "SB", N_GRID, SEED + 200000L),
+                      run_sim_sb(X_ipip, ref_ipip, ai_ipip, N_GRID, N_REPS, SEED + 200000L))
+pair_check <- function(sim, sim_sb, label) {
+  m <- merge(sim_sb$meta[, .(n, rep, check_phi0, check_li_cv_1a)],
+             merge(sim$meta[, .(n, rep, li_cv_1a)], sim$res[arm == "0", .(n, rep, phi0 = phi)], by = c("n", "rep")), by = c("n", "rep"))
+  cat(sprintf("%-8s SurveyBot3000 run: %d replications, %d errors, %.1f min; identical arm-0 phi in %d and identical arm-1a CV lambda in %d of %d replications\n",
+              label, nrow(sim_sb$meta), sim_sb$n_errors, sim_sb$minutes,
+              sum(abs(m$check_phi0 - m$phi0) < 1e-10), sum(m$check_li_cv_1a == m$li_cv_1a), nrow(m)))
+}
+pair_check(sim_bfi, sim_bfi_sb, "bfi"); pair_check(sim_ipip, sim_ipip_sb, "IPIP-50")
+```
+
+# Results tables {#sec-results}
+
+Rows are arms and columns are $n$; "CV" uses each replication's cross-validated $\lambda$, and "oracle" uses the best fixed $\lambda$ for that arm and $n$.
+The full summary ($\phi$, its Monte Carlo standard error, minimum per-factor $\phi$, item-assignment accuracy, RMSE overall and by pair type, failure and Heywood rates, and the $\lambda$ distribution) is written to `outputs/case_study/tables/summary_by_arm_n.csv`.
+
+```{r}
+#| label: results
+# ---- Per-replication results under each lambda rule ------------------------------------------
+res  <- rbind(sim_bfi$res[, data := "bfi"], sim_ipip$res[, data := "IPIP-50"], sim_ipip_hum$res[, data := "IPIP-50"],
+              sim_bfi_sb$res[, data := "bfi"], sim_ipip_sb$res[, data := "IPIP-50"], fill = TRUE)
+meta <- rbind(sim_bfi$meta[, data := "bfi"], sim_ipip$meta[, data := "IPIP-50"], sim_ipip_hum$meta[, data := "IPIP-50"], fill = TRUE)
+meta_sb <- rbind(sim_bfi_sb$meta[, data := "bfi"], sim_ipip_sb$meta[, data := "IPIP-50"])
+meta <- merge(meta, meta_sb[, !c("check_phi0", "check_li_cv_1a")], by = c("data", "n", "rep"), all.x = TRUE)
+ARMS_ALL <- c(ARMS_LAMBDA, ARMS_SB)   # every arm with a lambda path
+
+# The lambda path of each shrinkage arm; its lambda = 0 point is the human-only fit (arm 0).
+zero <- res[arm == "0" & n %in% N_GRID]
+path <- rbind(res[arm %in% ARMS_ALL], rbindlist(lapply(ARMS_ALL, function(a) copy(zero)[, arm := a])))
+
+# Cross-validated lambda
+cvsel <- melt(meta[n %in% N_GRID & !is.na(li_cv_1a), c("data", "n", "rep", paste0("li_cv_", ARMS_ALL)), with = FALSE],
+              id.vars = c("data", "n", "rep"), variable.name = "arm", value.name = "li")
+cvsel[, `:=`(arm = sub("li_cv_", "", arm), li = as.numeric(li))]
+cv_rows <- path[cvsel, on = .(data, n, rep, arm, li)]
+
+# Fixed-lambda oracle: the grid value maximizing mean phi over replications, per arm and n
+path_means <- path[, .(phi = mean(phi, na.rm = TRUE)), by = .(data, n, arm, li, lambda)]
+orc <- path_means[, .SD[which.max(phi)], by = .(data, n, arm)][, .(data, n, arm, li)]
+or_rows <- path[orc, on = .(data, n, arm, li)]
+# Per-replication best lambda (an upper bound no estimator can reach)
+best_rows <- path[!is.na(phi), .SD[which.max(phi)], by = .(data, n, rep, arm)]
+
+fixed_rows <- res[arm %in% c("0", "1c")]   # human only, and the analytic Schafer-Strimmer lambda
+with_rule <- function(dt, rule) { dt <- copy(dt); dt[, rule := rule]; dt }
+long <- rbind(with_rule(rbind(cv_rows, fixed_rows, fill = TRUE), "CV"),
+              with_rule(rbind(or_rows, fixed_rows, fill = TRUE), "oracle"),
+              with_rule(best_rows, "per-replication best"), fill = TRUE)
+long[, arm := factor(arm, levels = names(ARM_LABELS))]
+
+summ <- long[, .(reps = .N, phi = mean(phi, na.rm = TRUE),
+                 phi_mcse = sd(phi, na.rm = TRUE) / sqrt(sum(!is.na(phi))),
+                 phi_min = mean(phi_min, na.rm = TRUE), acc = mean(acc, na.rm = TRUE),
+                 rmse = mean(rmse), rmse_same = mean(rmse_same), rmse_rev = mean(rmse_rev), rmse_cross = mean(rmse_cross),
+                 fail = mean(fail), heywood = mean(heywood, na.rm = TRUE), rot_nonconv = mean(1 - rot_conv, na.rm = TRUE),
+                 lambda_mean = mean(lambda), lambda_sd = sd(lambda),
+                 lambda_q25 = quantile(lambda, .25, na.rm = TRUE), lambda_q75 = quantile(lambda, .75, na.rm = TRUE)),
+             by = .(data, rule, arm, n)]
+setorder(summ, data, rule, arm, n)
+fwrite(summ, file.path(TAB_DIR, "summary_by_arm_n.csv"))
+
+# Generic control: the better (higher mean phi) of the generic shrinkage arms 1a, 1b, 1c at each n and rule.
+control_arm <- summ[arm %in% c("1a", "1b", "1c") & rule %in% c("CV", "oracle"), .SD[which.max(phi)], by = .(data, rule, n)][, .(data, rule, n, control = as.character(arm))]
+
+wide <- function(dt, value, digits = 3) {
+  w <- dcast(dt, data + arm ~ n, value.var = value)
+  num <- setdiff(names(w), c("data", "arm"))
+  w[, (num) := lapply(.SD, round, digits), .SDcols = num]
+  w
+}
+cat("Mean Tucker phi, cross-validated lambda (arms 0 and 1c have no tuned lambda):\n")
+print(wide(summ[rule == "CV"], "phi"), row.names = FALSE)
+cat("\nMean Tucker phi, fixed-lambda oracle:\n")
+print(wide(summ[rule == "oracle"], "phi"), row.names = FALSE)
+cat("\nGeneric control chosen at each n (CV rule):\n")
+print(dcast(control_arm[rule == "CV"], data ~ n, value.var = "control"), row.names = FALSE)
+```
+
+**Reading the tables (500 replications per $n$; Monte Carlo standard errors of mean $\phi$ are at most .0022).**
+
+- Generic shrinkage buys little in $\phi$: the best generic arm beats human-only by .011 (`bfi`) and .006 (`IPIP-50`) at $n = 25$ and by at most .003 from $n = 50$ on.
+  The analytic Schäfer-Strimmer $\lambda$ (arm 1c) is the best generic arm at almost every $n$, so it is the control for the premium.
+- Raw cosine (arm 2) is harmful under cross-validated $\lambda$: $\phi$ is .05 to .06 below the control at $n \le 100$ in `bfi` and .13 to .14 below it in `IPIP-50`, because cross-validation puts $\lambda$ at .77 (`bfi`) and .85 (`IPIP-50`) at $n = 25$ while the $\phi$-optimal $\lambda$ is .10 and .05.
+- Recentering alone (arm 3) helps only at $n = 25$ in `IPIP-50` (+.020) and is below the control everywhere else.
+- Signed targets carry the gain.
+  In `IPIP-50`, key signing (arm 4) and NLI signing (arm 5) raise $\phi$ from .787 to .861 and .862 at $n = 25$, from .880 to .908 and .912 at $n = 50$, and from .944 to .949 and .951 at $n = 100$.
+  In `bfi`, the gains are smaller and arm-dependent: the NLI score target (arm 5b) gives .849 against .798 at $n = 25$, arm 4 gives .822, and arm 5 gives .809.
+- At $n = 200$, the unsigned and key-signed `bfi` arms are still about .01 below the control; from $n = 400$ on, arms 3 to 5b are within .005 of it in both datasets, while raw cosine still trails by .009 (`bfi`) and .017 (`IPIP-50`) at $n = 400$.
+  At $n = 1{,}000$, all arms nearly coincide ($\phi$ of .990 for `bfi` and .995 for `IPIP-50`).
+- SurveyBot3000 (arm 5c, contaminated, post hoc) dominates every other arm at small $n$: $\phi$ of .958 (`bfi`) and .959 (`IPIP-50`) at $n = 25$ against .798 and .787 for the control, and .968 and .971 at $n = 100$.
+  At `bfi` $n = 1{,}000$, it falls just below the control (.989 against .990).
+
+## Estimation diagnostics
+
+Arm 0 needs `nearPD` smoothing whenever $n \le p$, because $R_n$ then has rank at most $n - 1$.
+The tables below report smoothing, zero-variance items, estimation failures, Heywood cases, and non-converged rotations per $n$, then the cross-validated $\lambda$ distribution, the oracle $\lambda$, the affine maps, and the Higham projection rates.
+
+```{r}
+#| label: diagnostics
+# ---- Estimation diagnostics ------------------------------------------------------------------
+# Arm 0: how often the sample matrix needed nearPD smoothing, and how often estimation went wrong.
+arm0_diag <- merge(
+  meta[, .(reps = .N, nearPD_smoothed = mean(smoothed), any_zero_variance_item = mean(n_zero_var > 0),
+           cv_folds_with_zero_variance_item = mean(zero_var_folds, na.rm = TRUE)), by = .(data, n)],
+  res[arm == "0", .(estimation_failed = mean(fail), heywood_h2_ge_.99 = mean(heywood, na.rm = TRUE),
+                    rotation_nonconverged = mean(1 - rot_conv, na.rm = TRUE)), by = .(data, n)],
+  by = c("data", "n"))
+print(arm0_diag, digits = 3)
+fwrite(arm0_diag, file.path(TAB_DIR, "arm0_estimation_diagnostics.csv"))
+
+# All arms under cross-validated lambda: failures, Heywood cases, non-converged rotations
+cat("\nCross-validated lambda: rate of Heywood cases (any communality >= .99: uniqueness at the minres bound of .005, or ultra-Heywood) by arm and n\n")
+print(wide(summ[rule == "CV"], "heywood"), row.names = FALSE)
+cat("\nCross-validated lambda: estimation failures (all arms)\n")
+print(summ[rule == "CV", .(failures = sum(fail * reps), rotation_nonconverged = sum(rot_nonconv * reps)), by = data])
+
+# Cross-validated lambda: location and spread by arm and n
+lam_tab <- summ[rule == "CV" & arm %in% ARMS_ALL,
+                .(data, arm, n, lambda = sprintf("%.2f (%.2f) [%.2f, %.2f]", lambda_mean, lambda_sd, lambda_q25, lambda_q75))]
+cat("\nCross-validated lambda: mean (SD) [quartiles]\n")
+print(dcast(lam_tab, data + arm ~ n, value.var = "lambda"), row.names = FALSE)
+cat("\nFixed-lambda oracle: the grid value chosen\n")
+print(dcast(summ[rule == "oracle" & arm %in% ARMS_ALL], data + arm ~ n, value.var = "lambda_mean"), row.names = FALSE)
+
+# Affine maps fitted inside each subsample, and how often the target needed Higham projection
+coef_tab <- meta[n %in% N_GRID & !is.na(a3), .(
+  `3 alpha` = median(a3), `3 beta` = median(b3), `3 beta<0` = mean(b3 < 0),
+  `4 alpha` = median(a4), `4 beta` = median(b4),
+  `5 alpha` = median(a5), `5 beta` = median(b5), `5b beta` = median(b5b),
+  `T3 projected` = mean(p3), `T4 projected` = mean(p4), `T5 projected` = mean(p5), `T5b projected` = mean(p5b),
+  `5d alpha` = median(a5d), `5d beta` = median(b5d), `T5c projected` = mean(p5c), `T5d projected` = mean(p5d)), by = .(data, n)]
+cat("\nAffine maps r = alpha + beta * s fitted on each full subsample (medians), and Higham projection rates\n")
+print(coef_tab, digits = 3)
+fwrite(coef_tab, file.path(TAB_DIR, "affine_maps_and_projection_rates.csv"))
+```
+
+**Reading the diagnostics.**
+
+- `nearPD` smoothing was applied in every arm 0 replication at `bfi` $n = 25$ and at `IPIP-50` $n$ = 25 and 50, and never elsewhere.
+- No replication had a zero-variance item, no fit failed, and no kept rotation failed to converge.
+- Heywood cases occur only at small $n$: 12.6% ($n = 25$) and 2.2% ($n = 50$) of human-only `bfi` fits, none for the generic shrinkage arms, at most 3.2% for any AI arm (arm 5, `bfi`, $n = 25$), and none in `IPIP-50`.
+- The fitted affine maps are stable across $n$: recentering subtracts about .52 to .67 and keeps a slope near 1 to 1.2, which removes the .57 offset; $\beta$ was never negative.
+- Key-signed targets almost never need Higham projection (at most 3.6% of full-subsample targets).
+  In `IPIP-50`, the unsigned recentered target (66% to 89%) and the NLI-based targets (66% to 100%) usually do; in `bfi`, projection is rare except for the NLI targets at small $n$ (up to 21%).
+
+# Respondent equivalents and the AI premium {#sec-premium}
+
+A respondent equivalent of 45 for an arm at $n = 25$ means that 25 respondents plus that AI prior recover the structure as well, on mean $\phi$, as 45 respondents alone.
+The AI premium subtracts the respondent equivalent of the best generic arm, so it counts only what the AI adds beyond regularization.
+Intervals are 95% percentile intervals over 2,000 bootstrap resamples of the 500 replications, paired across arms; they carry Monte Carlo error only, not uncertainty about which population of respondents or items the result generalizes to.
+`bfi` equivalents above 1,000 are censored, because the `bfi` pool half holds 1,218 respondents; the `IPIP-50` human-only curve runs to 5,000.
+The SurveyBot3000 arms (5c and 5d) appear in the same tables; their respondent equivalents are inflated by training-data overlap (@sec-surveybot) and are not evidence about an AI prior built from wording alone.
+
+```{r}
+#| label: respondent-equivalents
+# ---- Respondent equivalents and the AI premium -------------------------------------------------
+# RE(arm, n): the human-only sample size whose mean phi equals the arm's mean phi at n, by linear
+# interpolation on log n along the human-only curve (made monotone by isotonic regression).
+# Values beyond the human-only design range are censored: -Inf means "< smallest n", Inf "> largest n".
+human_curve <- function(n_h, phi_h) {
+  o <- order(n_h); n_h <- n_h[o]; phi_h <- phi_h[o]
+  iso <- isoreg(log(n_h), phi_h)$yf
+  keep <- !duplicated(iso)                       # on a flat stretch take the smallest n
+  list(x = iso[keep], y = log(n_h)[keep])
+}
+re_lookup <- function(phi_star, curve) {
+  x <- curve$x; y <- curve$y
+  out <- rep(NA_real_, length(phi_star))
+  out[phi_star < min(x)] <- -Inf
+  out[phi_star > max(x)] <- Inf
+  mid <- !is.na(phi_star) & phi_star >= min(x) & phi_star <= max(x)
+  if (length(x) == 1) out[mid] <- exp(y) else out[mid] <- exp(approx(x, y, xout = phi_star[mid])$y)
+  out
+}
+fmt_re <- function(v, lo, hi) ifelse(is.na(v), "NA", ifelse(v == -Inf, paste0("<", lo), ifelse(v == Inf, paste0(">", hi), sprintf("%.0f", v))))
+
+PREMIUM_ARMS <- c("3", "4", "5", "5b", "5c", "5d")
+RE_ARMS <- c("1a", "1b", "1c", "2", "3", "4", "5", "5b", "5c", "5d")
+B_BOOT <- 2000
+
+re_one_dataset <- function(dname, rule_name) {
+  hum <- res[data == dname & arm == "0", .(n, rep, phi)]
+  n_h <- sort(unique(hum$n))
+  # replication-by-arm phi matrices at each design n (paired across arms within a replication)
+  arms_rows <- long[data == dname & rule == rule_name & arm %in% RE_ARMS & n %in% N_GRID, .(n, rep, arm, phi)]
+  boot <- list(); point <- list()
+  set.seed(SEED + 7)
+  # bootstrap weights per n: multinomial resampling of replications (shared by all arms and arm 0 at that n)
+  W <- lapply(setNames(n_h, n_h), function(nn) {
+    R <- hum[n == nn, .N]; t(rmultinom(B_BOOT, R, rep(1 / R, R))) / R })
+  hum_mat <- lapply(setNames(n_h, n_h), function(nn) hum[n == nn][order(rep), phi])
+  hum_boot <- sapply(n_h, function(nn) W[[as.character(nn)]] %*% hum_mat[[as.character(nn)]])   # B x length(n_h)
+  hum_point <- sapply(hum_mat, mean)
+  curve_point <- human_curve(n_h, hum_point)
+  curves_boot <- lapply(seq_len(B_BOOT), function(b) human_curve(n_h, hum_boot[b, ]))
+  out <- list()
+  for (nn in N_GRID) {
+    P <- dcast(arms_rows[n == nn], rep ~ arm, value.var = "phi")[order(rep)]
+    reps <- P$rep; P <- as.matrix(P[, -1])
+    P[is.na(P)] <- 0   # a failed fit counts as phi = 0 (failures are rare and reported separately)
+    stopifnot(identical(reps, hum[n == nn][order(rep), rep]))
+    Wn <- W[[as.character(nn)]]
+    pb <- Wn %*% P; pp <- colMeans(P)
+    re_point <- setNames(re_lookup(pp, curve_point), colnames(P))
+    re_boot  <- t(sapply(seq_len(B_BOOT), function(b) re_lookup(pb[b, ], curves_boot[[b]])))
+    colnames(re_boot) <- colnames(P)
+    gen <- intersect(c("1a", "1b", "1c"), colnames(P))
+    ctrl_point <- gen[which.max(pp[gen])]
+    ctrl_boot  <- apply(pb[, gen, drop = FALSE], 1, max)
+    re_ctrl_point <- re_lookup(max(pp[gen]), curve_point)
+    re_ctrl_boot  <- sapply(seq_len(B_BOOT), function(b) re_lookup(ctrl_boot[b], curves_boot[[b]]))
+    for (a in colnames(P)) {
+      prem_b <- re_boot[, a] - re_ctrl_boot
+      prem_b[is.nan(prem_b)] <- NA
+      dphi_b <- pb[, a] - ctrl_boot
+      out[[length(out) + 1]] <- data.table(
+        data = dname, rule = rule_name, n = nn, arm = a, phi = pp[[a]],
+        RE = re_point[[a]], RE_lo = quantile(re_boot[, a], .025, type = 1), RE_hi = quantile(re_boot[, a], .975, type = 1),
+        control = ctrl_point, RE_control = re_ctrl_point,
+        premium = re_point[[a]] - re_ctrl_point,
+        premium_lo = quantile(prem_b, .025, type = 1, na.rm = TRUE), premium_hi = quantile(prem_b, .975, type = 1, na.rm = TRUE),
+        dphi_vs_control = pp[[a]] - max(pp[gen]),
+        dphi_lo = quantile(dphi_b, .025), dphi_hi = quantile(dphi_b, .975))
+    }
+  }
+  list(table = rbindlist(out), n_min = min(n_h), n_max = max(n_h))
+}
+
+re_tabs <- list()
+for (d in DATASETS) for (r in c("CV", "oracle")) {
+  o <- re_one_dataset(d, r)
+  o$table[, `:=`(n_min = o$n_min, n_max = o$n_max)]
+  re_tabs[[paste(d, r)]] <- o$table
+}
+re_tab <- rbindlist(re_tabs)
+re_tab[, `:=`(RE_txt = fmt_re(RE, n_min, n_max),
+              RE_ci = paste0("[", fmt_re(RE_lo, n_min, n_max), ", ", fmt_re(RE_hi, n_min, n_max), "]"),
+              premium_txt = ifelse(is.finite(premium), sprintf("%+.0f", premium), "censored"),
+              premium_ci = ifelse(is.finite(premium_lo) & is.finite(premium_hi),
+                                  sprintf("[%+.0f, %+.0f]", premium_lo, premium_hi), "censored"))]
+fwrite(re_tab, file.path(TAB_DIR, "respondent_equivalents_and_premium.csv"))
+
+show_re <- function(d, r) {
+  x <- re_tab[data == d & rule == r]
+  w <- dcast(x, arm ~ n, value.var = "RE_txt")
+  cat(sprintf("\n%s, %s lambda: respondent equivalents (human-only n matching each arm's mean phi)\n", d, r))
+  print(w, row.names = FALSE)
+  pw <- dcast(x[arm %in% PREMIUM_ARMS], arm ~ n, value.var = "premium_txt")
+  cat(sprintf("%s, %s lambda: AI premium in respondents (RE of arm minus RE of the generic control)\n", d, r))
+  print(pw, row.names = FALSE)
+}
+for (d in DATASETS) for (r in c("CV", "oracle")) show_re(d, r)
+```
+
+# Figure {#sec-figure}
+
+The figure is saved as `outputs/case_study/figures/case_study_phi_and_similarity.png` and `.pdf`, with one file per dataset as well.
+Panels A and C show mean Tucker $\phi$ with the reference loadings against the number of human respondents (log scale), by arm, with 500 replications per $n$; solid lines use cross-validated $\lambda$, dashed lines the fixed-$\lambda$ oracle, and arm 0 has no $\lambda$ and is drawn once.
+Panels B and D show AI similarity against the reference-half correlation for every item pair, by pair type: raw cosine (arm 2 color), recentered cosine (arm 3), recentered key-signed cosine (arm 4), with affine maps fitted on the reference half, and SurveyBot3000's predicted correlations (arm 5c, contaminated); the dashed line is the identity.
+Each arm keeps one color and one marker in every panel (Okabe-Ito palette); the generic control shown is arm 1a, and arms 1b, 1c, 5b, and 5d appear in the tables only.
+
+```{r}
+#| label: figure
+#| fig-width: 6.75
+#| fig-height: 6.1
+# ---- Figure: phi by n (left) and similarity against reference r (right) ---------------------------
+panel_phi <- function(d) {
+  x <- summ[data == d & rule %in% c("CV", "oracle") & arm %in% FIG_ARMS & n %in% N_GRID]
+  x <- x[!(arm == "0" & rule == "oracle")]   # arm 0 has no lambda; draw it once
+  x[, rule := factor(ifelse(rule == "CV", "Cross-validated lambda", "Fixed-lambda oracle"),
+                     levels = c("Cross-validated lambda", "Fixed-lambda oracle"))]
+  x[, arm := factor(as.character(arm), levels = FIG_ARMS)]
+  ggplot(x, aes(n, phi, colour = arm, linetype = rule, group = interaction(arm, rule))) +
+    geom_line(linewidth = 0.5) +
+    geom_point(data = x[rule == "Cross-validated lambda"], aes(shape = arm), size = 1.6) +
+    scale_x_log10(breaks = N_GRID, labels = N_GRID) +
+    color_scale + shape_scale +
+    scale_linetype_manual(name = NULL, values = c("Cross-validated lambda" = "solid", "Fixed-lambda oracle" = "22")) +
+    labs(x = "Human respondents, n (log scale)",
+         y = expression("Mean Tucker " * phi),
+         title = sprintf("%s: factor recovery", d)) +
+    fig_theme
+}
+
+fig_rows <- lapply(DATASETS, function(d) (panel_phi(d) | panel_sim(d)) + plot_layout(widths = c(1, 1.25)))
+fig <- wrap_plots(fig_rows, ncol = 1) + plot_layout(guides = "collect") +
+  plot_annotation(tag_levels = "A") & theme(legend.position = "bottom", legend.box = "vertical",
+                                            legend.spacing.y = unit(1, "pt"), legend.margin = margin(0, 0, 0, 0),
+                                            legend.box.spacing = unit(4, "pt"),
+                                            plot.tag = element_text(size = 9, face = "bold"))
+for (ext in c("png", "pdf")) {
+  ggsave(file.path(FIG_DIR, paste0("case_study_phi_and_similarity.", ext)), fig, width = 6.75, height = 6.1,
+         units = "in", dpi = 300, device = if (ext == "pdf") cairo_pdf else png, bg = "white")
+}
+for (d in DATASETS) {
+  one <- (panel_phi(d) | panel_sim(d)) + plot_layout(widths = c(1, 1.25), guides = "collect") &
+    theme(legend.position = "bottom", legend.box = "vertical")
+  for (ext in c("png", "pdf"))
+    ggsave(file.path(FIG_DIR, sprintf("case_study_%s.%s", tolower(gsub("-", "", d)), ext)), one,
+           width = 6.75, height = 3.6, units = "in", dpi = 300, device = if (ext == "pdf") cairo_pdf else png, bg = "white")
+}
+fig
+```
+
+# BSEM small-variance loading priors (demonstration only) {#sec-bsem}
+
+Arms 6a and 6b put the AI information on the structural parameters instead of the correlation matrix.
+This is a demonstration rather than a full arm: `bfi` only, $n$ = 50 and 100, the first 20 subsamples of the main simulation (the same respondents), and 3 chains of 1,000 warmup and 1,000 sampling iterations each.
+Both models free all 125 loadings of a five-factor model with unit factor variances, correlated factors, and standardized items, and use `blavaan`'s default priors for residual variances and factor correlations.
+
+- **6a, generic structural prior.** Cross-loadings follow $\mathcal{N}(0, .10^2)$, the small-variance prior of Muthén and Asparouhov (2012); main loadings follow $\mathcal{N}(.5 \times \text{key}, .25^2)$, so only the item-domain map and the key enter.
+- **6b, AI-centered prior.** Every loading follows $\mathcal{N}(\lambda_{\text{AI}}, .10^2)$, where $\lambda_{\text{AI}}$ are the `minres` loadings of the arm 4 target (affine map fitted on the subsample), target-rotated toward the keyed item-domain pattern.
+
+Neither prior uses the reference half.
+Posterior-mean loadings are orthogonalized with the posterior-mean factor correlations and then rotated to the reference like every other arm.
+A fit counts as converged when the largest potential scale reduction factor (PSRF) is below 1.05; $\phi$ is reported over all fits and over converged fits only.
+The archived run took about 3 wall-clock hours on 5 workers; the cached results do not require `blavaan`.
+
+```{r}
+#| label: bsem
+# ---- Arm 6 (demonstration only): BSEM small-variance loading priors (blavaan) --------------------
+# bfi, n = 50 and 100, the first BSEM_REPS subsamples of the main simulation (identical respondents).
+# Both models: 5 correlated factors (variances fixed at 1), all 125 loadings free, standardized items,
+# blavaan default priors on residual variances and factor correlations, 3 chains x (1000 warmup + 1000 draws),
+# initial values drawn from the priors.
+#   6a, generic structural prior (Muthen & Asparouhov 2012 style): cross-loadings ~ N(0, .10^2);
+#       main loadings ~ N(.5 x key, .25^2), so only the developer's key and item-domain map enter.
+#   6b, AI-centered prior: every loading ~ N(lambda_AI, .10^2), where lambda_AI are the loadings of the
+#       arm 4 target (recentered, key-signed; affine map fitted on the subsample), target-rotated toward
+#       the keyed item-domain pattern. No reference-half information enters either prior.
+BSEM_N <- c(50, 100); BSEM_REPS <- 20
+BSEM_CHAINS <- 3; BSEM_BURNIN <- 1000; BSEM_SAMPLE <- 1000
+has_blavaan <- requireNamespace("blavaan", quietly = TRUE)
+cat("blavaan available:", has_blavaan, if (has_blavaan) as.character(packageVersion("blavaan")) else "", "\n")
+
+bsem_syntax <- function(pm, psd, codes, fnames)
+  paste(sapply(seq_along(fnames), function(k)
+    paste0(fnames[k], " =~ ", paste(sprintf('prior("normal(%.4f,%.4f)")*%s', pm[, k], psd[, k], codes), collapse = " + "))),
+    collapse = "\n")
+
+bsem_one <- function(n, rep, model) {
+  suppressPackageStartupMessages(library(blavaan))
+  Xpool <- X_bfi[ref_bfi$idx_pool, , drop = FALSE]
+  set.seed(rep_seed(SEED + 100000L, n, rep))                       # same draw as one_rep() for this n and rep
+  Xs <- Xpool[sample.int(nrow(Xpool), n), , drop = FALSE]; storage.mode(Xs) <- "double"
+  doms <- colnames(ref_bfi$L_ref); codes <- bfi_info$code
+  P <- sapply(doms, function(dd) ifelse(bfi_info$domain == dd, bfi_info$key, 0))
+  if (model == "6a") {
+    pm <- 0.5 * P; psd <- ifelse(P != 0, 0.25, 0.10)
+  } else {
+    T4 <- make_targets(safe_cor(Xs)$R, ai_bfi)$T[["4"]]
+    L0 <- unclass(psych::fac(T4, nfactors = N_FACTORS, fm = "minres", rotate = "none", warnings = FALSE)$loadings)
+    pm <- unclass(target_rotate(L0, P)$loadings); psd <- matrix(0.10, nrow(P), ncol(P))
+  }
+  fn <- paste0("F", doms)
+  Z <- as.data.frame(scale(Xs)); names(Z) <- codes
+  t0 <- Sys.time()
+  f <- tryCatch({
+    log_lines <- capture.output(fit <- suppressWarnings(suppressMessages(
+      bcfa(bsem_syntax(pm, psd, codes, fn), data = Z, std.lv = TRUE, n.chains = BSEM_CHAINS, burnin = BSEM_BURNIN, sample = BSEM_SAMPLE,
+           inits = "prior", seed = rep, target = "stan", bcontrol = list(cores = 1)))))
+    fit
+  }, error = function(e) e)
+  if (inherits(f, "error")) return(data.table(n = n, rep = rep, arm = model, fail = 1, msg = conditionMessage(f)))
+  est <- blavInspect(f, "est")
+  L <- est$lambda; Psi <- est$psi; Theta <- est$theta
+  Sigma <- L %*% Psi %*% t(L) + Theta; Rimp <- cov2cor(Sigma)
+  L_orth <- L %*% t(chol(Psi))
+  tq <- target_rotate(L_orth, ref_bfi$L_ref); Lr <- unclass(tq$loadings)
+  phi <- congruence(Lr, ref_bfi$L_ref)
+  d <- Rimp[ai_bfi$ut] - ref_bfi$R_ref[ai_bfi$ut]
+  data.table(n = n, rep = rep, arm = model, fail = 0, msg = NA_character_,
+             phi = mean(phi), phi_min = min(phi),
+             acc = mean(max.col(abs(Lr), ties.method = "first") == ref_bfi$prim_ref),
+             rmse = sqrt(mean(d^2)), rmse_rev = sqrt(mean(d[ai_bfi$ptype == "same domain, reverse key"]^2)),
+             heywood = as.numeric(max(diag(L %*% Psi %*% t(L)) / diag(Sigma)) >= 0.99),
+             max_psrf = max(blavInspect(f, "psrf"), na.rm = TRUE), min_neff = min(blavInspect(f, "neff"), na.rm = TRUE),
+             minutes = as.numeric(Sys.time() - t0, units = "mins"))
+}
+
+bsem_key <- list(X_bfi, ref_bfi, ai_bfi[c("S", "key_sign", "ptype")], BSEM_N, BSEM_REPS, BSEM_CHAINS, BSEM_BURNIN,
+                 BSEM_SAMPLE, SEED, N_FACTORS, ROT_STARTS)
+bsem <- cached(file.path(CACHE, sprintf("bsem_demo_bfi_R%d.rds", BSEM_REPS)), bsem_key, {
+  if (!has_blavaan) stop("Recomputing the BSEM demonstration requires the blavaan package.", call. = FALSE)
+  tasks <- CJ(model = c("6a", "6b"), n = BSEM_N, rep = seq_len(BSEM_REPS))
+  out <- mclapply(seq_len(nrow(tasks)), function(i) tryCatch(bsem_one(tasks$n[i], tasks$rep[i], tasks$model[i]),
+                    error = function(e) data.table(n = tasks$n[i], rep = tasks$rep[i], arm = tasks$model[i], fail = 1, msg = conditionMessage(e))),
+                  mc.cores = N_WORKERS, mc.preschedule = FALSE)
+  rbindlist(out, fill = TRUE)
+})
+bsem[, converged := fail == 0 & max_psrf < 1.05]
+cat("BSEM fits:", nrow(bsem), "| failed:", sum(bsem$fail), "| max PSRF >= 1.05:", sum(bsem$fail == 0 & bsem$max_psrf >= 1.05),
+    "| median minutes per fit:", round(median(bsem$minutes, na.rm = TRUE), 2), "\n")
+# The same replications under arm 0, the generic arms 1a (CV) and 1c (analytic), and arms 4 and 5 (CV)
+same <- long[rule == "CV" & data == "bfi" & n %in% BSEM_N & rep <= BSEM_REPS & arm %in% c("0", "1a", "1c", "4", "5"),
+             .(n, rep, arm = as.character(arm), phi, phi_min, acc, rmse, rmse_rev, heywood)]
+cmp <- rbind(same[, converged := TRUE], bsem[fail == 0, .(n, rep, arm, phi, phi_min, acc, rmse, rmse_rev, heywood, converged)], fill = TRUE)
+bsem_tab <- cmp[, .(reps = .N, converged = mean(converged), phi = mean(phi), phi_converged_only = mean(phi[converged]),
+                    phi_min = mean(phi_min), acc = mean(acc), rmse = mean(rmse), rmse_rev = mean(rmse_rev), heywood = mean(heywood)),
+                by = .(n, arm)][order(n, arm)]
+bsem_tab[, arm_label := ARM_LABELS[arm]]
+print(bsem_tab, digits = 3)
+fwrite(bsem_tab, file.path(TAB_DIR, "bsem_demonstration_bfi.csv"))
+```
+
+**Reading the demonstration.**
+
+- All 80 fits ran, but 18 did not converge (largest PSRF of at least 1.05): 6a in 2 of 20 fits at $n = 50$ and 11 of 20 at $n = 100$ (largest PSRF up to 5.6, the signature of chains settling on different rotations or factor signs), and 6b in 1 and 4 of 20.
+- Neither prior beats the correlation-matrix arms on $\phi$.
+  On the same 20 subsamples, mean $\phi$ is .857 (6a) and .809 (6b) at $n = 50$ against .879 for human-only and .896 for arm 5, and .900 and .857 at $n = 100$ against .926 and .932; restricting to converged fits changes these by at most .004.
+- 6a has the highest item-assignment accuracy of any arm (.96 and .97), because its main-loading priors encode the item-domain map, but its loading profiles are further from the reference (lower $\phi$) and its implied correlations are off (RMSE of .18).
+- 6b inherits the weakness of the arm 4 target on `bfi`: a prior standard deviation of .10 around those loadings pulls the solution toward a structure that already trails the control (arm 4 $\phi$ of .877 and .905 on these subsamples).
+- With these prior variances, putting the AI information on the loadings is no substitute for shrinking the correlation matrix; a prior-variance sweep (@sec-open-issues, item 8) is the natural next step before drawing a firmer conclusion.
+
+# Verdicts on P1 to P4 {#sec-verdicts}
+
+The code applies the criteria stated in the overview, unchanged, and prints the components behind each verdict.
+Rows marked "post hoc" apply the P2 and P3 criteria to the SurveyBot3000 arms, which were added after the predictions were fixed; they do not enter the P1 to P4 verdicts.
+
+```{r}
+#| label: verdicts
+# ---- Verdicts against the pre-stated criteria (see the overview) ---------------------------------
+cv  <- summ[rule == "CV"]
+orc_s <- summ[rule == "oracle"]
+ctrl <- re_tab[rule == "CV" & arm == "1a", .(data, n, control)]
+get_val <- function(tab, d, a, nn, col) tab[data == d & arm == a & n == nn][[col]]
+three_way <- function(k, m) if (k == m) "supported" else if (k == 0) "not supported" else "mixed"
+verdicts <- list(); details <- list()
+
+for (d in DATASETS) {
+  small <- N_GRID[N_GRID <= 100]
+  # P1: raw cosine no better than generic shrinkage at any n (margin .005), and worse on reverse-keyed pairs at n <= 100
+  p1 <- rbindlist(lapply(N_GRID, function(nn) {
+    ca <- ctrl[data == d & n == nn, control]
+    data.table(data = d, n = nn, control = ca,
+               dphi_2_vs_control = re_tab[data == d & rule == "CV" & n == nn & arm == "2", dphi_vs_control],
+               rmse_rev_2 = get_val(cv, d, "2", nn, "rmse_rev"), rmse_rev_control = get_val(cv, d, ca, nn, "rmse_rev"))
+  }))
+  p1[, `:=`(no_better = dphi_2_vs_control < 0.005, worse_on_reverse = rmse_rev_2 > rmse_rev_control)]
+  k1 <- sum(p1$no_better) + sum(p1[n <= 100, worse_on_reverse]); m1 <- nrow(p1) + length(small)
+  verdicts[[length(verdicts) + 1]] <- data.table(data = d, prediction = "P1", verdict = three_way(k1, m1),
+    evidence = sprintf("phi(2) - phi(control) by n: %s; reverse-key RMSE arm 2 vs control at n<=100: %s",
+                       paste(sprintf("%+.3f", p1$dphi_2_vs_control), collapse = ", "),
+                       paste(sprintf("%.3f vs %.3f", p1[n <= 100, rmse_rev_2], p1[n <= 100, rmse_rev_control]), collapse = "; ")))
+  details[[paste(d, "P1")]] <- p1
+
+  # P2: arms 3-5 beat the control at n <= 100 (phi gain and RE premium, both 95% intervals above 0); phi gap < .005 at n = 400
+  p2 <- re_tab[data == d & rule == "CV" & arm %in% c("3", "4", "5")]
+  arm_ok <- sapply(c("3", "4", "5"), function(a) {
+    x <- p2[arm == a]
+    isTRUE(all(x[n <= 100, dphi_lo > 0 & premium_lo > 0])) & isTRUE(x[n == 400, dphi_vs_control < 0.005])
+  })
+  arm_part <- sapply(c("3", "4", "5"), function(a) {
+    x <- p2[arm == a]
+    c(beats_small_n = isTRUE(all(x[n <= 100, dphi_lo > 0 & premium_lo > 0])), vanishes_400 = isTRUE(x[n == 400, dphi_vs_control < 0.005]))
+  })
+  verdicts[[length(verdicts) + 1]] <- data.table(data = d, prediction = "P2", verdict = three_way(sum(arm_ok), 3),
+    evidence = paste(sapply(c("3", "4", "5"), function(a) {
+      x <- p2[arm == a]
+      sprintf("arm %s: premium %s (n=25..1000), dphi at 400 %+.3f, beats control at n<=100: %s",
+              a, paste(x$premium_txt, collapse = "/"), x[n == 400, dphi_vs_control], arm_part["beats_small_n", a])
+    }), collapse = "; "))
+  details[[paste(d, "P2")]] <- p2
+
+  # P3: signing recovers at least half of arm 3's excess reverse-key RMSE over the control, at n <= 100
+  p3 <- rbindlist(lapply(small, function(nn) {
+    ca <- ctrl[data == d & n == nn, control]
+    r3 <- get_val(cv, d, "3", nn, "rmse_rev"); rc <- get_val(cv, d, ca, nn, "rmse_rev")
+    data.table(data = d, n = nn, rmse_rev_3 = r3, rmse_rev_control = rc, loss = r3 - rc,
+               rmse_rev_4 = get_val(cv, d, "4", nn, "rmse_rev"), rmse_rev_5 = get_val(cv, d, "5", nn, "rmse_rev"),
+               phi_3 = get_val(cv, d, "3", nn, "phi"), phi_4 = get_val(cv, d, "4", nn, "phi"), phi_5 = get_val(cv, d, "5", nn, "phi"))
+  }))
+  p3[, `:=`(recovered_by_key = (rmse_rev_3 - rmse_rev_4) / loss, recovered_by_nli = (rmse_rev_3 - rmse_rev_5) / loss)]
+  testable <- p3[loss > 0]
+  k3 <- if (nrow(testable) == 0) NA else sum(testable$recovered_by_key >= 0.5) + sum(testable$recovered_by_nli >= 0.5)
+  verdicts[[length(verdicts) + 1]] <- data.table(data = d, prediction = "P3",
+    verdict = if (is.na(k3)) "not testable (no reverse-key loss)" else three_way(k3, 2 * nrow(testable)),
+    evidence = sprintf("n=%s: loss %s; recovered by key %s; by NLI %s",
+                       paste(p3$n, collapse = "/"), paste(sprintf("%.3f", p3$loss), collapse = "/"),
+                       paste(sprintf("%.0f%%", 100 * p3$recovered_by_key), collapse = "/"),
+                       paste(sprintf("%.0f%%", 100 * p3$recovered_by_nli), collapse = "/")))
+  details[[paste(d, "P3")]] <- p3
+
+  # P4: at n = 25, CV lambda is noisy (IQR >= .20) and falls short of the fixed-lambda oracle (phi gap >= .01)
+  p4 <- rbindlist(lapply(c("3", "4", "5"), function(a) {
+    x <- cv[data == d & arm == a & n == 25]; o <- orc_s[data == d & arm == a & n == 25]
+    b <- summ[rule == "per-replication best" & data == d & arm == a & n == 25]
+    data.table(data = d, arm = a, lambda_cv_iqr = x$lambda_q75 - x$lambda_q25, lambda_cv_sd = x$lambda_sd,
+               lambda_oracle = o$lambda_mean, phi_cv = x$phi, phi_oracle = o$phi, phi_per_rep_best = b$phi,
+               gap = o$phi - x$phi)
+  }))
+  p4[, `:=`(noisy = lambda_cv_iqr >= 0.20, short = gap >= 0.01)]
+  k4 <- sum(p4$noisy) + sum(p4$short)
+  verdicts[[length(verdicts) + 1]] <- data.table(data = d, prediction = "P4", verdict = three_way(k4, 2 * nrow(p4)),
+    evidence = paste(sprintf("arm %s: lambda IQR %.2f, oracle - CV phi %+.3f", p4$arm, p4$lambda_cv_iqr, p4$gap), collapse = "; "))
+  details[[paste(d, "P4")]] <- p4
+}
+verdict_tab <- rbindlist(verdicts)
+
+# ---- Post hoc: the P2 and P3 criteria applied to the SurveyBot3000 arms ---------------------------
+# Not part of the stated predictions (the arms were added afterwards), and the arms are contaminated.
+posthoc <- list()
+for (d in DATASETS) {
+  for (a in ARMS_SB) {
+    y <- re_tab[data == d & rule == "CV" & arm == a]
+    ok_small <- isTRUE(all(y[n <= 100, dphi_lo > 0 & premium_lo > 0]))
+    ok_400 <- isTRUE(y[n == 400, dphi_vs_control < 0.005])
+    posthoc[[length(posthoc) + 1]] <- data.table(data = d, prediction = paste0("P2, arm ", a, " (post hoc)"),
+      verdict = three_way(ok_small + ok_400, 2),
+      evidence = sprintf("premium %s (n=25..1000), dphi at 400 %+.3f, beats control at n<=100: %s",
+                         paste(y$premium_txt, collapse = "/"), y[n == 400, dphi_vs_control], ok_small))
+  }
+  p3 <- details[[paste(d, "P3")]]
+  r5c <- sapply(p3$n, function(nn) get_val(cv, d, "5c", nn, "rmse_rev"))
+  rec <- (p3$rmse_rev_3 - r5c) / p3$loss
+  ok <- p3$loss > 0
+  posthoc[[length(posthoc) + 1]] <- data.table(data = d, prediction = "P3, arm 5c as the signed target (post hoc)",
+    verdict = if (!any(ok)) "not testable (no reverse-key loss)" else three_way(sum(rec[ok] >= 0.5), sum(ok)),
+    evidence = sprintf("n=%s: reverse-key RMSE arm 5c %s; recovered %s", paste(p3$n, collapse = "/"),
+                       paste(sprintf("%.3f", r5c), collapse = "/"), paste(sprintf("%.0f%%", 100 * rec), collapse = "/")))
+}
+verdict_tab <- rbind(verdict_tab, rbindlist(posthoc))
+fwrite(verdict_tab, file.path(TAB_DIR, "prediction_verdicts.csv"))
+for (k in names(details)) { cat("\n==", k, "==\n"); print(details[[k]], digits = 3) }
+cat("\n")
+print(verdict_tab[, .(data, prediction, verdict)], row.names = FALSE)
+```
+
+| Prediction | `bfi` | `IPIP-50` |
+|---|---|---|
+| P1. Raw cosine no better than generic shrinkage, worse on reverse-keyed pairs | supported | supported |
+| P2. Arms 3 to 5 beat the generic control at $n \le 100$; premium falls toward zero by about $n = 400$ | mixed | mixed |
+| P3. Signing recovers most of the reverse-keyed loss | supported | mixed |
+| P4. Cross-validated $\lambda$ noisy at $n = 25$ and visibly short of the oracle | mixed | mixed |
+
+**P1, supported in both datasets.**
+Raw cosine is not merely no better than generic shrinkage; under cross-validated $\lambda$, it is worse at every $n$ up to 400: $\phi(2) - \phi(\text{control})$ is −.050, −.062, and −.055 at $n$ = 25, 50, and 100 in `bfi`, and −.132, −.140, and −.133 in `IPIP-50`.
+On same-domain reverse-keyed pairs, its RMSE at $n$ = 25, 50, and 100 is .66, .52, and .31 against the control's .24, .14, and .10 (`bfi`), and .79, .67, and .48 against .22, .16, and .11 (`IPIP-50`).
+The oracle confirms that the target is uninformative rather than mistuned: its best fixed $\lambda$ is .05 to .10 at $n = 25$ and 0 from $n = 50$ on.
+
+**P2, mixed in both datasets.**
+In `IPIP-50`, the two signed arms meet the criterion and the unsigned one does not.
+The AI premium at $n$ = 25, 50, and 100 is +18 [17, 19], +17 [16, 19], and +12 [9, 14] respondents for key signing (arm 4) and +18 [17, 20], +21 [20, 22], and +19 [17, 21] for NLI signing (arm 5); recentering without a sign (arm 3) gives +4 at $n = 25$ and −2 and −8 after.
+In `bfi`, only arm 5 meets it, with a small premium (+3 [2, 3], +4 [3, 5], +3 [1, 5]); arm 4 gains +6 at $n = 25$ and then falls below the control (−3 and −17), and arm 3 is below it from $n = 25$.
+The NLI score itself (arm 5b, outside the prediction) is the best `bfi` arm at small $n$: +15, +12, and +7.
+The "falls toward zero" part holds in $\phi$ (every gap at $n = 400$ is under .004 in absolute value) but only in relative terms in respondents: arm 5's `IPIP-50` premium is still +12 [8, 15] at $n = 400$ and +8 [2, 13] at 1,000, which is 3% and under 1% of $n$, down from 74% at $n = 25$.
+Under the oracle $\lambda$, the absolute premium for arm 4 in `IPIP-50` even grows with $n$ (+21 at $n = 25$; +40 to +43 at $n$ = 400 to 1,000), because the human-only $\phi$ curve flattens; as a share of $n$, it falls from 84% to 4%.
+
+**P3, supported for `bfi`, mixed for `IPIP-50`.**
+In `bfi`, signing removes 88% and 74% (key) and 93% and 82% (NLI) of arm 3's excess reverse-key RMSE at $n$ = 50 and 100; at $n = 25$, the excess is small (.023) and signing more than removes it.
+In `IPIP-50`, NLI signing removes 92%, 68%, and 57% of the excess at $n$ = 25, 50, and 100, but key signing removes only 76%, 50%, and 34%.
+Key signing is the better target on its own (reverse-key RMSE of .28 versus .30 for NLI signing in the targets-alone check); under cross-validation it loses this comparison because cross-validation gives it a larger $\lambda$ (.71 and .59 against .60 and .47 at $n$ = 50 and 100), which lets more target error into the estimate even as overall $\phi$ improves.
+
+**P4, mixed in both datasets.**
+The noise half fails: at $n = 25$, the interquartile range of the cross-validated $\lambda$ is .05 to .10 for arms 3 to 5 in both datasets (standard deviations of .05 to .08), well under the .20 criterion.
+The shortfall half holds for arms 3 and 4 (oracle minus cross-validated $\phi$ of .015 and .011 in `bfi`, and .017 and .010 in `IPIP-50`) but not for arm 5 (.005 and .001).
+Cross-validated $\lambda$ is stable but biased toward the AI target: for raw cosine it sits near .8 when the $\phi$-optimal $\lambda$ is .05 to .10, and for arm 4 at $n = 100$ it is .50 (`bfi`) and .59 (`IPIP-50`) against oracle values of .20 and .40.
+The held-out likelihood rewards a target that fits the whole correlation matrix, which is not the same as recovering the factor pattern (@sec-open-issues, item 3).
+
+**Post hoc: SurveyBot3000 (arms 5c and 5d, contaminated).**
+Applied to arm 5c, the P2 criterion is met in both datasets: the premium is +150 [147, 153], +140, +135, +113, and +40 respondents at $n$ = 25 to 400 for `bfi`, and +117 [114, 119], +110, +93, +87, +77, and +75 at $n$ = 25 to 1,000 for `IPIP-50`, against +3 to +21 for the NLI-signed arm 5 at $n \le 100$.
+At $n = 25$, 25 respondents plus SurveyBot3000 match 177 (`bfi`) and 143 (`IPIP-50`) respondents alone.
+The $\phi$ gap at $n = 400$ is .001 to .002, inside the criterion, while the premium in respondents is still +40 to +77.
+Its predictions also more than remove arm 3's reverse-key excess (P3 criterion: 120% to 723% in `bfi`, and 93% to 205% in `IPIP-50`).
+None of this is evidence about an AI prior from wording alone: 15% of the `bfi` pairs and 21% of the `IPIP-50` pairs were training targets computed from these same respondents, and the model predicts those pairs almost exactly (@sec-surveybot).
+The numbers are best read as what training-data overlap looks like when expressed in respondents.
+
+**What the case study shows.**
+On the `IPIP-50` markers, 25 respondents plus a signed embedding prior recover the five-factor pattern about as well as 44 to 45 respondents alone, about 18 more than the best generic shrinkage gives, and the premium stays at 12 to 21 respondents up to $n = 100$, then shrinks to a few percent of $n$.
+On the shorter, noisier `bfi` item set, the same priors are worth 3 to 6 respondents at $n = 25$, and only the NLI-based targets stay ahead of generic shrinkage through $n = 100$.
+Unsigned similarity, raw or recentered, costs respondents almost everywhere: the sign of an item pair, from the key or from NLI, is what makes the AI prior informative.
+A model trained on these respondents' correlations (SurveyBot3000) is worth about 90 to 150 respondents at $n \le 100$, which shows how a respondent-equivalent price rewards training-data overlap unless the training corpus is audited.
+
+# Deviations from the plan {#sec-deviations}
+
+1. **Correlation type.** Pearson correlations of raw responses are used throughout (reference and subsamples), as in `semanticfa`'s own human comparison.
+   Polychoric correlations would be the textbook choice for 5- and 6-point items, but they are unstable at $n = 25$, and the AI targets live on the Pearson scale.
+2. **The generic control is three arms.** Arms 1a (identity, cross-validated $\lambda$) and 1b (constant correlation, cross-validated $\lambda$) use the same $\lambda$ rule as the AI arms; arm 1c is the Schäfer-Strimmer analytic $\lambda$ toward the identity (`corpcor`).
+   The AI premium is computed against whichever is best at each $n$, which makes the control as strong as possible.
+3. **Arm 4's affine map.** The map is fitted to key-aligned correlations ($k_i k_j r_{ij}$), and the target is then signed back.
+   Reusing arm 3's ($\alpha$, $\beta$), which reverse-keyed pairs attenuate, would charge signing for a calibration artifact.
+   The procedure is equivalent to reverse-scoring, recentering, and undoing the reversal.
+4. **Arm 5.** "Similarities signed by NLI" is arm 4 with $\operatorname{sign}(\text{NLI}_{ij})$ in place of $k_i k_j$, so arms 4 and 5 differ only in where the sign comes from (the key or the model).
+   The NLI score itself as a target is added as arm 5b.
+   SurveyBot3000 was added later as arms 5c and 5d (item 13).
+5. **Higham projection** (`Matrix::nearPD(corr = TRUE)`, alternating projections with Dykstra's correction) is applied only when the affine-mapped matrix is not positive definite; the projection rates are reported in @sec-results.
+6. **Rotation.** Oblique target rotation takes the best of five starts, because single-start `targetQ` lands in local optima (@sec-simulation).
+7. **Oracle.** The planned "fixed grid" oracle is the grid $\lambda$ with the highest mean $\phi$ per arm and $n$, chosen and evaluated on the same 500 replications.
+   Selection over 21 grid values makes it slightly optimistic.
+   The per-replication best $\lambda$ is also reported, as a bound that no estimator can reach.
+8. **Respondent equivalents.** The human-only curve is made monotone by isotonic regression before interpolating on $\log n$.
+   For `IPIP-50`, the human-only arm was extended to $n$ = 2,000 and 5,000.
+   For `bfi`, it cannot go past the 1,218-respondent pool half, so `bfi` equivalents above 1,000 are censored.
+   At `bfi` $n = 1{,}000$, each subsample is 82% of the pool, so between-replication variance there is understated (a finite-population effect).
+9. **Heywood cases** are flagged when any communality is at least .99.
+   The `psych` package's `minres` bounds uniquenesses at .005, so a Heywood solution shows up as a communality near .995 or, after the loadings are recomputed, above 1 (ultra-Heywood).
+10. **Python isolation.** Embeddings and NLI run in a child R process with `KMP_DUPLICATE_LIB_OK=TRUE`, because Homebrew R's and PyTorch's OpenMP runtimes abort when both load.
+    The local re-embedding of the `IPIP-50` text matches `semanticfa`'s published embeddings (per-item cosine of at least .9999), so the workaround did not change the embeddings.
+11. **`bfi` item text** is used as given in `bfi.dictionary` (IPIP stems without the leading "I"), and `bfi` uses complete cases (2,436 of 2,800).
+12. **The BSEM arms** are a 20-replication demonstration at $n$ = 50 and 100 on `bfi` only, with the prior specification given in @sec-bsem.
+13. **SurveyBot3000 (arms 5c and 5d)** was added on 2026-11-25, after the predictions were fixed and the other arms had run, once the author had accepted the model's access conditions.
+    It ran on 12 workers on the identical subsamples and folds (checked per replication: arm 0's $\phi$ and arm 1a's cross-validated $\lambda$ match the main run in all 6,000 replications).
+    It is labeled contaminated and evaluated only post hoc.
+
+# Open issues {#sec-open-issues}
+
+1. **SurveyBot3000 is contaminated for these data** (@sec-surveybot).
+   A clean test needs items or samples outside its training corpus: newly written items, a scale absent from the corpus, or a retrained model with the IPIP, SAPA, and Open-Source Psychometrics Project data removed.
+   Within `IPIP-50`, the 105 pairs among the 15 items that never entered its retained corpus are a partial check (predicted-observed correlation of .87), but those items still belong to a domain that the corpus covers heavily.
+2. **`semanticfa`'s congruence figures depend on reverse scoring.**
+   The targets-alone check reproduces the published .92 (Openness) to .52 (Agreeableness) only when the human loadings come from reverse-scored responses, which is what Yanitski and Westbury did.
+   Against the same human solution on raw responses, the same semantic factors match at .30 to .82.
+   Any summary of these figures should state that they already condition on the scoring key on the human side.
+3. **Cross-validated log-likelihood is not the target loss.**
+   $\lambda$ is tuned for the whole correlation matrix (held-out Gaussian likelihood), while the outcome is factor recovery.
+   Raw cosine (arm 2) is where the two disagree most: cross-validation keeps choosing a large $\lambda$ for a target whose oracle $\lambda$ is near 0.
+4. **Respondent equivalents at large $n$.**
+   The human-only $\phi$ curve is nearly flat beyond $n = 400$, so a $\phi$ difference of a few ten-thousandths becomes tens of respondents.
+   Premiums at $n \ge 400$ should be read together with the $\phi$ differences and their intervals, not alone.
+5. **One embedding model and one NLI model.**
+   Sensitivity to the embedding model (for example, `semanticfa`'s default Qwen3-Embedding-0.6B) and to the NLI cross-encoder is untested.
+6. **What arm 4 prices.**
+   Arm 4 uses the developer's scoring key, so its premium prices the key plus the AI similarities.
+   Arm 5 is the key-free counterpart, and the gap between arms 4 and 5 is the value of knowing the key.
+7. **Pearson rather than polychoric correlations** (@sec-deviations, item 1); a polychoric reference with a polychoric-scale AI target is a natural robustness check.
+8. **The BSEM arms** are a small demonstration; a full BSEM arm would need a prior-variance sweep and the full replication count.
+
+# Session information {#sec-session}
+
+```{r}
+#| label: session-info
+cat("Python side (embedding and NLI, run in a child process):\n")
+str(ai_raw[c("emb_model", "emb_revision", "nli_model", "nli_revision", "torch_dtype", "device",
+             "python", "python_version", "python_packages", "created")])
+cat("\nTotal wall time of the cached simulations (minutes):",
+    round(sum(sim_bfi$minutes, sim_ipip$minutes, sim_ipip_hum$minutes), 1),
+    "| SurveyBot3000 arms:", round(sim_bfi_sb$minutes + sim_ipip_sb$minutes, 1), "\n")
+str(sb_raw[c("model", "revision", "sentence_transformers", "torch", "device", "python", "created")])
+cat("\n")
+sessionInfo()
+```

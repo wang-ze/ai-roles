@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use this code or these outputs, please cite this repository and the accompanying article."
+title: "ai-roles: Code and outputs for Evaluating, Isolating, and Calibrating Artificial Intelligence Roles in Psychological Research"
+type: software
+authors:
+  - family-names: Wang
+    given-names: Ze
+    city: Ashburn
+    region: VA
+    country: US
+    orcid: "https://orcid.org/0000-0002-5979-5544"
+repository-code: "https://github.com/wang-ze/ai-roles"
+license: MIT
+abstract: >-
+  R and Quarto code, cached simulation outputs, and diagnostic tables for a
+  diagnostic framework that evaluates artificial intelligence tools used as item
+  generators, scale priors, synthetic participants, judges, and graders in
+  psychological research. Includes a self-contained R tutorial (Box 1) and a
+  Monte Carlo case study of AI item-correlation priors on two public Big Five
+  datasets with a training-data audit of SurveyBot3000 (Supplement S1).
+keywords:
+  - large language models
+  - psychological measurement
+  - synthetic participants
+  - prediction-powered inference
+  - reproducibility

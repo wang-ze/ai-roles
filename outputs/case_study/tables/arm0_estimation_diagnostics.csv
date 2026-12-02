@@ -1,0 +1,15 @@
+data,n,reps,nearPD_smoothed,any_zero_variance_item,cv_folds_with_zero_variance_item,estimation_failed,heywood_h2_ge_.99,rotation_nonconverged
+IPIP-50,25,500,1,0,0,0,0,0
+IPIP-50,50,500,1,0,0,0,0,0
+IPIP-50,100,500,0,0,0,0,0,0
+IPIP-50,200,500,0,0,0,0,0,0
+IPIP-50,400,500,0,0,0,0,0,0
+IPIP-50,1000,500,0,0,0,0,0,0
+IPIP-50,2000,500,0,0,,0,0,0
+IPIP-50,5000,500,0,0,,0,0,0
+bfi,25,500,1,0,0,0,0.126,0
+bfi,50,500,0,0,0,0,0.022,0
+bfi,100,500,0,0,0,0,0,0
+bfi,200,500,0,0,0,0,0,0
+bfi,400,500,0,0,0,0,0,0
+bfi,1000,500,0,0,0,0,0,0

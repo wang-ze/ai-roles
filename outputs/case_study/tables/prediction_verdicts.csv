@@ -1,0 +1,15 @@
+data,prediction,verdict,evidence
+bfi,P1,supported,"phi(2) - phi(control) by n: -0.050, -0.062, -0.055, -0.028, -0.009, -0.000; reverse-key RMSE arm 2 vs control at n<=100: 0.658 vs 0.245; 0.517 vs 0.139; 0.312 vs 0.100"
+bfi,P2,mixed,"arm 3: premium -2/-9/-21/-36/-53/censored (n=25..1000), dphi at 400 -0.003, beats control at n<=100: FALSE; arm 4: premium +6/-3/-17/-37/-38/censored (n=25..1000), dphi at 400 -0.002, beats control at n<=100: FALSE; arm 5: premium +3/+4/+3/-4/-12/censored (n=25..1000), dphi at 400 -0.001, beats control at n<=100: TRUE"
+bfi,P3,supported,n=25/50/100: loss 0.023/0.081/0.066; recovered by key 408%/88%/74%; by NLI 393%/93%/82%
+bfi,P4,mixed,"arm 3: lambda IQR 0.10, oracle - CV phi +0.015; arm 4: lambda IQR 0.05, oracle - CV phi +0.011; arm 5: lambda IQR 0.10, oracle - CV phi +0.005"
+IPIP-50,P1,supported,"phi(2) - phi(control) by n: -0.132, -0.140, -0.133, -0.100, -0.017, +0.000; reverse-key RMSE arm 2 vs control at n<=100: 0.791 vs 0.217; 0.672 vs 0.163; 0.476 vs 0.113"
+IPIP-50,P2,mixed,"arm 3: premium +4/-2/-8/-15/-17/-15 (n=25..1000), dphi at 400 -0.001, beats control at n<=100: FALSE; arm 4: premium +18/+17/+12/-0/-11/-18 (n=25..1000), dphi at 400 -0.001, beats control at n<=100: TRUE; arm 5: premium +18/+21/+19/+16/+12/+8 (n=25..1000), dphi at 400 +0.000, beats control at n<=100: TRUE"
+IPIP-50,P3,mixed,n=25/50/100: loss 0.068/0.083/0.086; recovered by key 76%/50%/34%; by NLI 92%/68%/57%
+IPIP-50,P4,mixed,"arm 3: lambda IQR 0.05, oracle - CV phi +0.017; arm 4: lambda IQR 0.10, oracle - CV phi +0.010; arm 5: lambda IQR 0.10, oracle - CV phi +0.001"
+bfi,"P2, arm 5c (post hoc)",supported,"premium +150/+140/+135/+113/+40/censored (n=25..1000), dphi at 400 +0.001, beats control at n<=100: TRUE"
+bfi,"P2, arm 5d (post hoc)",supported,"premium +129/+133/+132/+117/+51/censored (n=25..1000), dphi at 400 +0.001, beats control at n<=100: TRUE"
+bfi,"P3, arm 5c as the signed target (post hoc)",supported,n=25/50/100: reverse-key RMSE arm 5c 0.103/0.097/0.087; recovered 723%/152%/120%
+IPIP-50,"P2, arm 5c (post hoc)",supported,"premium +117/+110/+93/+87/+77/+75 (n=25..1000), dphi at 400 +0.002, beats control at n<=100: TRUE"
+IPIP-50,"P2, arm 5d (post hoc)",supported,"premium +111/+104/+89/+82/+63/+29 (n=25..1000), dphi at 400 +0.001, beats control at n<=100: TRUE"
+IPIP-50,"P3, arm 5c as the signed target (post hoc)",supported,n=25/50/100: reverse-key RMSE arm 5c 0.146/0.136/0.119; recovered 205%/132%/93%
