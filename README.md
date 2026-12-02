@@ -2,7 +2,7 @@
 
 This repository contains the code, cached simulation outputs, and diagnostic tables for:
 
-Wang, Z. (2026). *Evaluating, isolating, and calibrating artificial intelligence roles in psychological research: A practical diagnostic framework*. PsyArXiv. [DOI to be inserted]
+Wang, Z. (2026). *Evaluating, isolating, and calibrating artificial intelligence roles in psychological research: A practical diagnostic framework*. PsyArXiv. https://doi.org/10.31234/osf.io/pze25_v1
 
 It reproduces two parts of the article:
 
@@ -125,7 +125,7 @@ The case study uses archived arm codes; Supplement S1 numbers the same estimator
 Please cite the article above.
 To cite the code and outputs, use `CITATION.cff` or:
 
-Wang, Z. (2026). *ai-roles: Code and outputs for "Evaluating, isolating, and calibrating artificial intelligence roles in psychological research"* [Computer software]. Zenodo. [Zenodo DOI to be inserted]
+Wang, Z. (2026). *ai-roles: Code and outputs for "Evaluating, isolating, and calibrating artificial intelligence roles in psychological research"* (Version 1.0.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.24738377
 
 ## License
 

@@ -2,6 +2,8 @@ cff-version: 1.2.0
 message: "If you use this code or these outputs, please cite this repository and the accompanying article."
 title: "ai-roles: Code and outputs for Evaluating, Isolating, and Calibrating Artificial Intelligence Roles in Psychological Research"
 type: software
+# Zenodo DOI for all versions; the DOI of v1.0.0 alone is 10.5281/zenodo.24738377.
+doi: 10.5281/zenodo.24738376
 authors:
   - family-names: Wang
     given-names: Ze
@@ -24,3 +26,15 @@ keywords:
   - synthetic participants
   - prediction-powered inference
   - reproducibility
+references:
+  - type: article
+    title: "Evaluating, Isolating, and Calibrating Artificial Intelligence Roles in Psychological Research: A Practical Diagnostic Framework"
+    authors:
+      - family-names: Wang
+        given-names: Ze
+        orcid: "https://orcid.org/0000-0002-5979-5544"
+    year: 2026
+    date-published: "2026-12-02"
+    publisher:
+      name: PsyArXiv
+    doi: 10.31234/osf.io/pze25_v1
